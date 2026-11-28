@@ -1,0 +1,8 @@
+{
+  "products": [
+    {"name": "Widget", "category": "hardware", "launched": "2021-03-01"},
+    {"name": "Gadget", "category": "electronics", "launched": "2022-07-15"},
+    {"name": "Gizmo", "category": "electronics", "launched": "2023-01-10"},
+    {"name": "Doohickey", "category": "accessories", "launched": "2020-11-30"}
+  ]
+}

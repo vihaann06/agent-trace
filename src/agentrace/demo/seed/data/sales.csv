@@ -1,0 +1,16 @@
+order_id,customer_id,region,product,quantity,unit_price
+1001,C001,North,Widget,3,19.99
+1002,C002, south ,Gadget,1,149.00
+1003,C001,North,Gizmo,2,74.50
+1004,C003,East,Widget,10,19.99
+1005,C004,west,Gadget,2,149.00
+1006,C002,South,Widget,5,19.99
+1007,C005,East,Doohickey,4,9.75
+1007,C005,East,Doohickey,4,9.75
+1008,C003,east,Gizmo,1,74.50
+1009,C006,North,Gadget,3,149.00
+1010,C001,North,Doohickey,12,9.75
+1011,C007,West,Widget,7,19.99
+1012,C004,West,Gizmo,2,74.50
+1013,C008,South,Gadget,1,149.00
+1014,C006, North,Widget,6,19.99
