@@ -66,7 +66,8 @@ class ChangeType(str, Enum):
     MODIFIED = "modified"
     DELETED = "deleted"  # tombstone version: content_hash is None
     REWRITTEN = "rewritten"  # declared write that left content byte-identical
-    UNATTRIBUTED = "unattributed"  # changed outside any instrumented event
+    # CREATED/MODIFIED/DELETED with produced_by_event_id=None means the change was
+    # observed between instrumented events and could not be attributed.
 
 
 class EdgeType(str, Enum):
