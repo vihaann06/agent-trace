@@ -1,0 +1,197 @@
+// Mirrors the Pydantic models in src/agentrace/models.py and core/queries.py.
+
+export type RunStatus = "running" | "completed" | "failed";
+export type EventType = "model_call" | "tool_call" | "agent_start" | "agent_end" | "validation";
+export type EventStatus = "running" | "succeeded" | "failed";
+export type EdgeType =
+  | "READ_FROM"
+  | "WROTE"
+  | "INVOKED"
+  | "TOOL_RESULT"
+  | "SPAWNED"
+  | "RETURNED"
+  | "RESTORED_FROM"
+  | "SEQUENTIAL";
+
+export interface Run {
+  run_id: string;
+  project_id: string;
+  task: string;
+  status: RunStatus;
+  started_at: string;
+  completed_at: string | null;
+  parent_run_id: string | null;
+  forked_from_checkpoint_id: string | null;
+  instruction: string | null;
+  workspace_path: string;
+  adapter_name: string | null;
+  error: string | null;
+}
+
+export interface TraceEvent {
+  event_id: string;
+  run_id: string;
+  agent_id: string;
+  parent_event_id: string | null;
+  sequence_number: number;
+  event_type: EventType;
+  name: string;
+  inputs: unknown;
+  outputs: unknown;
+  status: EventStatus;
+  started_at: string;
+  completed_at: string | null;
+  error: string | null;
+}
+
+export interface ArtifactVersion {
+  artifact_version_id: string;
+  run_id: string;
+  path: string;
+  content_hash: string | null;
+  size_bytes: number;
+  media_type: string;
+  change_type: string;
+  produced_by_event_id: string | null;
+  restored_from_version_id: string | null;
+  created_at: string;
+}
+
+export interface Edge {
+  edge_id: string;
+  run_id: string;
+  source_node_id: string;
+  target_node_id: string;
+  edge_type: EdgeType;
+  metadata: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface GraphNode {
+  node_id: string;
+  node_type: "event" | "artifact";
+  label: string;
+  event: TraceEvent | null;
+  artifact: ArtifactVersion | null;
+}
+
+export interface RunGraph {
+  run_id: string;
+  nodes: GraphNode[];
+  edges: Edge[];
+}
+
+export interface EventSummary {
+  event_id: string;
+  sequence_number: number;
+  event_type: EventType;
+  name: string;
+  status: EventStatus;
+  agent_id: string;
+  error: string | null;
+}
+
+export interface ValidationSummary {
+  event_id: string;
+  name: string;
+  status: EventStatus;
+  outputs: unknown;
+}
+
+export interface RunSummary {
+  run: Run;
+  event_count: number;
+  events_by_type: Record<string, number>;
+  failed_events: EventSummary[];
+  validations: ValidationSummary[];
+  artifact_version_count: number;
+  final_artifacts: ArtifactVersion[];
+  checkpoint_count: number;
+  child_run_ids: string[];
+}
+
+export interface EventDetail {
+  event: TraceEvent;
+  reads: ArtifactVersion[];
+  writes: ArtifactVersion[];
+  incoming: Edge[];
+  outgoing: Edge[];
+  checkpoint_ids: string[];
+}
+
+export interface FileChange {
+  path: string;
+  change_type: string;
+  before_version_id: string | null;
+  after_version_id: string;
+  before_hash: string | null;
+  after_hash: string | null;
+  is_text: boolean;
+  diff: string | null;
+  diff_truncated: boolean;
+}
+
+export interface EventDiff {
+  event_id: string;
+  changes: FileChange[];
+}
+
+export interface ArtifactContent {
+  version: ArtifactVersion;
+  is_text: boolean;
+  text: string | null;
+  truncated: boolean;
+}
+
+export interface FileHistory {
+  path: string;
+  run_id: string | null;
+  versions: { version: ArtifactVersion; producer_name: string | null; producer_sequence_number: number | null }[];
+}
+
+export interface CheckpointSummary {
+  checkpoint_id: string;
+  run_id: string;
+  position: string;
+  boundary_event_id: string;
+  boundary_event_name: string | null;
+  sequence_number: number;
+  file_count: number;
+  agent_state_keys: string[];
+  resumable: boolean;
+}
+
+export interface NodeRef {
+  node_id: string;
+  node_type: "event" | "artifact";
+  run_id: string;
+  label: string;
+  depth: number | null;
+  event_type: EventType | null;
+  status: EventStatus | null;
+  sequence_number: number | null;
+  path: string | null;
+  change_type: string | null;
+  content_hash: string | null;
+  produced_by_event_id: string | null;
+}
+
+export interface DependencySlice {
+  root_id: string;
+  direction: "upstream" | "downstream";
+  edge_types: EdgeType[];
+  depth_limit: number | null;
+  nodes: NodeRef[];
+  edges: Edge[];
+  truncated: boolean;
+}
+
+export interface ForkResult {
+  run_id: string;
+  parent_run_id: string;
+  checkpoint_id: string;
+  workspace_path: string;
+  instruction: string | null;
+  status: RunStatus;
+  error: string | null;
+}

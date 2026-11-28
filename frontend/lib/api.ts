@@ -1,0 +1,78 @@
+import type {
+  ArtifactContent,
+  CheckpointSummary,
+  DependencySlice,
+  EventDetail,
+  EventDiff,
+  FileHistory,
+  ForkResult,
+  Run,
+  RunGraph,
+  RunSummary,
+  TraceEvent,
+} from "./types";
+
+export const API_BASE = process.env.NEXT_PUBLIC_AGENTRACE_API ?? "http://127.0.0.1:8000";
+
+export class ApiError extends Error {
+  constructor(
+    public status: number,
+    public code: string,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE}${path}`, {
+      ...init,
+      headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) },
+      cache: "no-store",
+    });
+  } catch {
+    throw new ApiError(0, "unreachable", `Cannot reach the AgenTrace API at ${API_BASE}. Is \`agentrace serve\` running?`);
+  }
+  if (!res.ok) {
+    let code = "http_error";
+    let message = `${res.status} ${res.statusText}`;
+    try {
+      const body = await res.json();
+      code = body?.error?.code ?? code;
+      message = body?.error?.message ?? message;
+    } catch {
+      /* non-JSON error */
+    }
+    throw new ApiError(res.status, code, message);
+  }
+  return (await res.json()) as T;
+}
+
+const enc = encodeURIComponent;
+
+export const api = {
+  runs: () => request<Run[]>("/runs"),
+  summary: (runId: string) => request<RunSummary>(`/runs/${enc(runId)}/summary`),
+  events: (runId: string) => request<TraceEvent[]>(`/runs/${enc(runId)}/events`),
+  graph: (runId: string) => request<RunGraph>(`/runs/${enc(runId)}/graph`),
+  checkpoints: (runId: string) => request<CheckpointSummary[]>(`/runs/${enc(runId)}/checkpoints`),
+  fileHistory: (runId: string, path: string) =>
+    request<FileHistory>(`/runs/${enc(runId)}/files/history?path=${enc(path)}`),
+  event: (eventId: string) => request<EventDetail>(`/events/${enc(eventId)}`),
+  diff: (eventId: string) => request<EventDiff>(`/events/${enc(eventId)}/diff`),
+  artifactPreview: (id: string) => request<ArtifactContent>(`/artifacts/${enc(id)}/preview`),
+  artifactContentUrl: (id: string) => `${API_BASE}/artifacts/${enc(id)}/content`,
+  slice: (nodeId: string, direction: "upstream" | "downstream", edgeTypes: string) =>
+    request<DependencySlice>(
+      `/nodes/${enc(nodeId)}/${direction === "upstream" ? "dependencies" : "dependents"}?edge_types=${enc(edgeTypes)}`,
+    ),
+  fork: (checkpointId: string, instruction: string) =>
+    request<ForkResult>(`/checkpoints/${enc(checkpointId)}/fork`, {
+      method: "POST",
+      body: JSON.stringify({ instruction: instruction || null }),
+    }),
+  startDemo: () => request<{ run_id: string }>("/demo/runs", { method: "POST" }),
+  streamUrl: (runId: string) => `${API_BASE}/runs/${enc(runId)}/stream`,
+};
