@@ -134,3 +134,13 @@ def test_persistence_across_server_restart(home):
         assert len(c2.get(f"/runs/{run_id}/events").json()) == n_events
         ckpt = c2.get(f"/runs/{run_id}/checkpoints").json()[0]["checkpoint_id"]
         assert c2.post(f"/checkpoints/{ckpt}/fork", json={}).json()["status"] == "completed"
+
+
+def test_load_adapter_modules(monkeypatch):
+    from agentrace.core.replay import registered_adapters
+    from agentrace.server.app import load_adapter_modules
+
+    assert load_adapter_modules("") == []
+    monkeypatch.setenv("AGENTRACE_ADAPTER_MODULES", " agentrace.demo , ")
+    assert load_adapter_modules() == ["agentrace.demo"]
+    assert "sales-report-demo" in registered_adapters()

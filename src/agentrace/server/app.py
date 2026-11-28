@@ -7,7 +7,9 @@ its own beyond the Store handle.
 
 from __future__ import annotations
 
+import importlib
 import os
+import sys
 from pathlib import Path
 
 from fastapi import FastAPI, Request
@@ -30,7 +32,21 @@ def _error(status: int, code: str, message: str) -> JSONResponse:
     return JSONResponse(status_code=status, content={"error": {"code": code, "message": message}})
 
 
+def load_adapter_modules(spec: str | None = None) -> list[str]:
+    """Import the modules named in AGENTRACE_ADAPTER_MODULES (comma-separated) so that the agent
+    adapters they register with ``register_adapter`` can resume forks in this server. Modules are
+    resolved from the current working directory too (as with ``python -m``)."""
+    spec = os.environ.get("AGENTRACE_ADAPTER_MODULES", "") if spec is None else spec
+    names = [m.strip() for m in spec.split(",") if m.strip()]
+    if names and os.getcwd() not in sys.path:
+        sys.path.insert(0, os.getcwd())
+    for name in names:
+        importlib.import_module(name)
+    return names
+
+
 def create_app(home: str | Path | None = None, store: Store | None = None) -> FastAPI:
+    load_adapter_modules()
     app = FastAPI(title="AgenTrace", version=__version__)
     app.state.store = store or Store.open(home)
     app.state.queries = TraceQueries(app.state.store)
