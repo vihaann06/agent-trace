@@ -84,6 +84,17 @@ agentrace diagnose <run_id> --mode llm --allow-fork    # also authorizes fork_ch
 
 The LLM debugger requests server-side refusal fallbacks (`fallbacks="default"`). Diagnoses are hypotheses with cited evidence, not verified causal conclusions.
 
+## Real model: Qwen tool-calling harness
+
+`tests/qwen_harness/` is a minimal CS2680-style tool-calling harness for an open-source Qwen model, served locally by `mlx_lm.server`, with every step traced by the SDK. It includes a real-model fork. See [`tests/qwen_harness/README.md`](tests/qwen_harness/README.md).
+
+```bash
+pip install -e ".[dev,harness]"
+mlx_lm.server --model mlx-community/Qwen3-4B-Instruct-2507-4bit --port 8080
+python -m tests.qwen_harness.run_demo
+AGENTRACE_ADAPTER_MODULES=tests.qwen_harness.harness agentrace serve   # dashboard can fork Qwen runs
+```
+
 ## Instrumenting your own agent
 
 ```python
@@ -109,13 +120,13 @@ with trace.run(task="Generate a report", adapter=agent, adapter_name="my-agent")
 ```
 
 - Writes are observed by diffing the workspace around each tool call. Reads are recorded only when declared.
-- To make runs forkable, implement `AgentAdapter` (`save_state`, `restore_state`, `resume(instruction)`). Then register a factory with `agentrace.core.replay.register_adapter(name, factory)` in the process that performs forks (the API server registers the demo adapter).
+- To make runs forkable, implement `AgentAdapter` (`save_state`, `restore_state`, `resume(instruction)`). Then register a factory with `agentrace.core.replay.register_adapter(name, factory)` in the process that performs forks. The API server registers the demo adapter, and it also imports any modules listed in `AGENTRACE_ADAPTER_MODULES`.
 - For anything a decorator doesn't fit, use direct instrumentation: `with trace.event(EventType.TOOL_CALL, "name", inputs) as ev: ...`.
 
 ## Tests and build
 
 ```bash
-pytest                                  # 68 tests, no network or API key needed
+pytest                                  # 73 tests (+1 opt-in live Qwen test), no network needed
 cd frontend && npm run build            # type-checks and builds the dashboard
 ```
 
@@ -150,7 +161,7 @@ docs/                  architecture, roadmap, progress log
 - Only synchronous, single-threaded agents with one active run per tracer. Subagents are recorded but are not checkpointed or resumed independently.
 - Writes are detected by re-hashing the whole workspace around every tool call (O(total bytes)). Reads are visible only when declared. Shell commands and subprocesses are not traced.
 - `INVOKED` and `TOOL_RESULT` edges follow an agent-loop convention rather than observed data flow, and are excluded from default slices.
-- Only adapter-managed agent state and regular workspace files are restored. External side effects (APIs, databases, processes) are not. Symlinks are skipped.
+- Only adapter-managed agent state and regular workspace files are restored. Empty directories are not versioned. External side effects (APIs, databases, processes) are not. Symlinks are skipped.
 - A fork resumes the whole remaining plan. It does not do selective recovery that preserves independent downstream work (MVP 4).
 - The demo's planner and the scripted debugger are deterministic stand-ins. Only `--mode llm` exercises a real model.
 - Live updates poll SQLite every 0.5 s through SSE. Forks run synchronously inside the HTTP request.
