@@ -1,0 +1,293 @@
+"""SQLite persistence for runs, events, artifact versions, edges and checkpoints.
+
+The SDK (writer) and the API server (reader, plus forks) open the same file.
+Every write commits immediately so a concurrently running server sees events
+as soon as the SDK records them. WAL mode allows one writer alongside readers.
+"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+import threading
+from pathlib import Path
+from typing import Any, Iterable, TypeVar
+
+from pydantic import BaseModel
+
+from agentrace.models import ArtifactVersion, Checkpoint, Edge, Event, Run
+
+T = TypeVar("T", bound=BaseModel)
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS runs (
+    run_id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL,
+    task TEXT NOT NULL,
+    status TEXT NOT NULL,
+    started_at TEXT NOT NULL,
+    completed_at TEXT,
+    parent_run_id TEXT,
+    forked_from_checkpoint_id TEXT,
+    instruction TEXT,
+    workspace_path TEXT NOT NULL,
+    adapter_name TEXT,
+    error TEXT
+);
+CREATE TABLE IF NOT EXISTS events (
+    event_id TEXT PRIMARY KEY,
+    run_id TEXT NOT NULL REFERENCES runs(run_id),
+    agent_id TEXT NOT NULL,
+    parent_event_id TEXT,
+    sequence_number INTEGER NOT NULL,
+    event_type TEXT NOT NULL,
+    name TEXT NOT NULL,
+    inputs TEXT,
+    outputs TEXT,
+    status TEXT NOT NULL,
+    started_at TEXT NOT NULL,
+    completed_at TEXT,
+    error TEXT,
+    UNIQUE (run_id, sequence_number)
+);
+CREATE INDEX IF NOT EXISTS idx_events_run ON events(run_id, sequence_number);
+CREATE TABLE IF NOT EXISTS artifact_versions (
+    artifact_version_id TEXT PRIMARY KEY,
+    run_id TEXT NOT NULL REFERENCES runs(run_id),
+    path TEXT NOT NULL,
+    content_hash TEXT,
+    size_bytes INTEGER NOT NULL,
+    media_type TEXT NOT NULL,
+    change_type TEXT NOT NULL,
+    produced_by_event_id TEXT,
+    restored_from_version_id TEXT,
+    created_at TEXT NOT NULL,
+    seq INTEGER NOT NULL  -- insertion order, for stable history ordering
+);
+CREATE INDEX IF NOT EXISTS idx_av_run_path ON artifact_versions(run_id, path);
+CREATE INDEX IF NOT EXISTS idx_av_producer ON artifact_versions(produced_by_event_id);
+CREATE TABLE IF NOT EXISTS edges (
+    edge_id TEXT PRIMARY KEY,
+    run_id TEXT NOT NULL REFERENCES runs(run_id),
+    source_node_id TEXT NOT NULL,
+    target_node_id TEXT NOT NULL,
+    edge_type TEXT NOT NULL,
+    metadata TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_edges_run ON edges(run_id);
+CREATE INDEX IF NOT EXISTS idx_edges_src ON edges(source_node_id);
+CREATE INDEX IF NOT EXISTS idx_edges_dst ON edges(target_node_id);
+CREATE TABLE IF NOT EXISTS checkpoints (
+    checkpoint_id TEXT PRIMARY KEY,
+    run_id TEXT NOT NULL REFERENCES runs(run_id),
+    boundary_event_id TEXT NOT NULL,
+    position TEXT NOT NULL,
+    sequence_number INTEGER NOT NULL,
+    agent_state TEXT NOT NULL,
+    workspace_manifest TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ckpt_run ON checkpoints(run_id, sequence_number);
+"""
+
+_JSON_COLUMNS = {"inputs", "outputs", "metadata", "agent_state", "workspace_manifest"}
+
+
+class Database:
+    def __init__(self, path: str | Path):
+        self.path = Path(path)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.RLock()
+        self._conn = sqlite3.connect(self.path, check_same_thread=False, timeout=30)
+        self._conn.row_factory = sqlite3.Row
+        with self._lock:
+            self._conn.execute("PRAGMA journal_mode=WAL")
+            self._conn.execute("PRAGMA synchronous=NORMAL")
+            self._conn.execute("PRAGMA foreign_keys=ON")
+            self._conn.executescript(SCHEMA)
+            self._conn.commit()
+
+    def close(self) -> None:
+        with self._lock:
+            self._conn.close()
+
+    # ------------------------------------------------------------------ helpers
+
+    @staticmethod
+    def _to_row(model: BaseModel) -> dict[str, Any]:
+        row = model.model_dump(mode="json")
+        for key in _JSON_COLUMNS & row.keys():
+            row[key] = json.dumps(row[key])
+        return row
+
+    @staticmethod
+    def _from_row(cls: type[T], row: sqlite3.Row | None) -> T | None:
+        if row is None:
+            return None
+        data = {k: row[k] for k in row.keys() if k in cls.model_fields}
+        for key in _JSON_COLUMNS & data.keys():
+            data[key] = json.loads(data[key]) if data[key] is not None else None
+        return cls.model_validate(data)
+
+    def _insert(self, table: str, row: dict[str, Any]) -> None:
+        cols = ", ".join(row)
+        params = ", ".join(f":{c}" for c in row)
+        with self._lock:
+            self._conn.execute(f"INSERT INTO {table} ({cols}) VALUES ({params})", row)
+            self._conn.commit()
+
+    def _update(self, table: str, key: str, key_value: str, fields: dict[str, Any]) -> None:
+        if not fields:
+            return
+        assignments = ", ".join(f"{c} = :{c}" for c in fields)
+        with self._lock:
+            cur = self._conn.execute(
+                f"UPDATE {table} SET {assignments} WHERE {key} = :__key",
+                {**fields, "__key": key_value},
+            )
+            self._conn.commit()
+        if cur.rowcount != 1:
+            raise KeyError(f"{table}: no row with {key}={key_value}")
+
+    def _query(self, sql: str, params: Iterable[Any] = ()) -> list[sqlite3.Row]:
+        with self._lock:
+            return self._conn.execute(sql, tuple(params)).fetchall()
+
+    def _query_models(self, cls: type[T], sql: str, params: Iterable[Any] = ()) -> list[T]:
+        return [self._from_row(cls, r) for r in self._query(sql, params)]  # type: ignore[misc]
+
+    # --------------------------------------------------------------------- runs
+
+    def insert_run(self, run: Run) -> None:
+        self._insert("runs", self._to_row(run))
+
+    def save_run(self, run: Run) -> None:
+        row = self._to_row(run)
+        run_id = row.pop("run_id")
+        self._update("runs", "run_id", run_id, row)
+
+    def get_run(self, run_id: str) -> Run | None:
+        rows = self._query("SELECT * FROM runs WHERE run_id = ?", (run_id,))
+        return self._from_row(Run, rows[0] if rows else None)
+
+    def list_runs(self, project_id: str | None = None) -> list[Run]:
+        if project_id:
+            return self._query_models(
+                Run, "SELECT * FROM runs WHERE project_id = ? ORDER BY started_at", (project_id,)
+            )
+        return self._query_models(Run, "SELECT * FROM runs ORDER BY started_at")
+
+    def run_lineage(self, run_id: str) -> list[Run]:
+        """The run followed by its ancestors (parent, grandparent, ...)."""
+        lineage: list[Run] = []
+        current = self.get_run(run_id)
+        while current is not None and current.run_id not in {r.run_id for r in lineage}:
+            lineage.append(current)
+            current = self.get_run(current.parent_run_id) if current.parent_run_id else None
+        return lineage
+
+    # ------------------------------------------------------------------- events
+
+    def next_sequence_number(self, run_id: str) -> int:
+        rows = self._query(
+            "SELECT COALESCE(MAX(sequence_number), -1) + 1 AS n FROM events WHERE run_id = ?",
+            (run_id,),
+        )
+        return int(rows[0]["n"])
+
+    def insert_event(self, event: Event) -> None:
+        self._insert("events", self._to_row(event))
+
+    def save_event(self, event: Event) -> None:
+        row = self._to_row(event)
+        event_id = row.pop("event_id")
+        self._update("events", "event_id", event_id, row)
+
+    def get_event(self, event_id: str) -> Event | None:
+        rows = self._query("SELECT * FROM events WHERE event_id = ?", (event_id,))
+        return self._from_row(Event, rows[0] if rows else None)
+
+    def list_events(self, run_id: str, after_sequence: int | None = None) -> list[Event]:
+        if after_sequence is None:
+            return self._query_models(
+                Event, "SELECT * FROM events WHERE run_id = ? ORDER BY sequence_number", (run_id,)
+            )
+        return self._query_models(
+            Event,
+            "SELECT * FROM events WHERE run_id = ? AND sequence_number > ? ORDER BY sequence_number",
+            (run_id, after_sequence),
+        )
+
+    # -------------------------------------------------------- artifact versions
+
+    def insert_artifact_version(self, version: ArtifactVersion) -> None:
+        row = self._to_row(version)
+        with self._lock:
+            seq = self._conn.execute(
+                "SELECT COALESCE(MAX(seq), 0) + 1 FROM artifact_versions"
+            ).fetchone()[0]
+            row["seq"] = seq
+            self._insert("artifact_versions", row)
+
+    def get_artifact_version(self, version_id: str) -> ArtifactVersion | None:
+        rows = self._query(
+            "SELECT * FROM artifact_versions WHERE artifact_version_id = ?", (version_id,)
+        )
+        return self._from_row(ArtifactVersion, rows[0] if rows else None)
+
+    def list_artifact_versions(
+        self,
+        run_id: str | None = None,
+        path: str | None = None,
+        produced_by_event_id: str | None = None,
+    ) -> list[ArtifactVersion]:
+        clauses, params = [], []
+        if run_id is not None:
+            clauses.append("run_id = ?")
+            params.append(run_id)
+        if path is not None:
+            clauses.append("path = ?")
+            params.append(path)
+        if produced_by_event_id is not None:
+            clauses.append("produced_by_event_id = ?")
+            params.append(produced_by_event_id)
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        return self._query_models(
+            ArtifactVersion, f"SELECT * FROM artifact_versions {where} ORDER BY seq", params
+        )
+
+    # -------------------------------------------------------------------- edges
+
+    def insert_edge(self, edge: Edge) -> None:
+        self._insert("edges", self._to_row(edge))
+
+    def list_edges(self, run_ids: Iterable[str]) -> list[Edge]:
+        ids = list(run_ids)
+        if not ids:
+            return []
+        marks = ", ".join("?" for _ in ids)
+        return self._query_models(
+            Edge, f"SELECT * FROM edges WHERE run_id IN ({marks}) ORDER BY rowid", ids
+        )
+
+    # -------------------------------------------------------------- checkpoints
+
+    def insert_checkpoint(self, checkpoint: Checkpoint) -> None:
+        self._insert("checkpoints", self._to_row(checkpoint))
+
+    def get_checkpoint(self, checkpoint_id: str) -> Checkpoint | None:
+        rows = self._query("SELECT * FROM checkpoints WHERE checkpoint_id = ?", (checkpoint_id,))
+        return self._from_row(Checkpoint, rows[0] if rows else None)
+
+    def list_checkpoints(self, run_id: str) -> list[Checkpoint]:
+        return self._query_models(
+            Checkpoint,
+            "SELECT * FROM checkpoints WHERE run_id = ? ORDER BY sequence_number",
+            (run_id,),
+        )
+
+    def checkpoints_for_event(self, event_id: str) -> list[Checkpoint]:
+        return self._query_models(
+            Checkpoint, "SELECT * FROM checkpoints WHERE boundary_event_id = ?", (event_id,)
+        )
