@@ -1,0 +1,114 @@
+"""Forking a new execution branch from a checkpoint.
+
+Workflow (``fork_from_checkpoint``):
+
+1. Load the checkpoint and its run.
+2. Materialize the checkpoint's workspace manifest into a new isolated
+   directory (``$AGENTRACE_HOME/workspaces/<new_run_id>``).
+3. Build a fresh agent through the registered adapter factory, bound to a
+   tracer on the new workspace, and restore the serialized agent state.
+4. Start a new run (``parent_run_id`` / ``forked_from_checkpoint_id`` set),
+   whose baseline artifact versions are linked to the originals with
+   ``RESTORED_FROM`` edges.
+5. ``adapter.resume(instruction)``: the adapter must re-plan the pending step
+   so the revised instruction can change the next action.
+
+The original run, its workspace and its artifacts are never modified.
+Only adapter-managed state and supported workspace files are restored;
+external side effects (APIs, databases, processes) are not.
+"""
+
+from __future__ import annotations
+
+from pydantic import BaseModel
+
+from agentrace.core.checkpoints import restore_checkpoint_workspace
+from agentrace.core.errors import InvalidRequestError, NotFoundError
+from agentrace.models import RunStatus, new_id
+from agentrace.sdk.adapters import AdapterFactory
+from agentrace.sdk.tracer import AgenTrace
+from agentrace.storage.home import Store
+
+_ADAPTERS: dict[str, AdapterFactory] = {}
+
+
+def register_adapter(name: str, factory: AdapterFactory) -> None:
+    _ADAPTERS[name] = factory
+
+
+def registered_adapters() -> list[str]:
+    return sorted(_ADAPTERS)
+
+
+def get_adapter_factory(name: str) -> AdapterFactory:
+    try:
+        return _ADAPTERS[name]
+    except KeyError:
+        raise InvalidRequestError(
+            f"no agent adapter registered under {name!r}; registered: {registered_adapters()}"
+        ) from None
+
+
+class ForkResult(BaseModel):
+    run_id: str
+    parent_run_id: str
+    checkpoint_id: str
+    workspace_path: str
+    instruction: str | None
+    status: RunStatus
+    error: str | None = None
+
+
+def fork_from_checkpoint(
+    store: Store,
+    checkpoint_id: str,
+    instruction: str | None = None,
+    *,
+    adapter_name: str | None = None,
+) -> ForkResult:
+    checkpoint = store.db.get_checkpoint(checkpoint_id)
+    if checkpoint is None:
+        raise NotFoundError(f"checkpoint not found: {checkpoint_id}")
+    parent = store.db.get_run(checkpoint.run_id)
+    if parent is None:  # pragma: no cover - FK guarantees this
+        raise NotFoundError(f"run not found: {checkpoint.run_id}")
+    name = adapter_name or parent.adapter_name
+    if not name:
+        raise InvalidRequestError(
+            f"run {parent.run_id} was recorded without an adapter_name; it cannot be resumed"
+        )
+    factory = get_adapter_factory(name)
+
+    run_id = new_id("run")
+    workspace = restore_checkpoint_workspace(store, checkpoint, store.workspaces_dir / run_id)
+    trace = AgenTrace(project=parent.project_id, workspace=workspace, store=store)
+    adapter = factory(trace)
+    adapter.restore_state(checkpoint.agent_state)
+
+    error = None
+    try:
+        with trace.run(
+            task=parent.task,
+            adapter=adapter,
+            adapter_name=name,
+            run_id=run_id,
+            parent_run_id=parent.run_id,
+            forked_from_checkpoint_id=checkpoint.checkpoint_id,
+            instruction=instruction,
+            restored_manifest=checkpoint.workspace_manifest,
+        ):
+            adapter.resume(instruction)
+    except Exception as exc:  # the failure is recorded on the run; report it to the caller
+        error = f"{type(exc).__name__}: {exc}"
+
+    run = store.db.get_run(run_id)
+    assert run is not None
+    return ForkResult(
+        run_id=run_id,
+        parent_run_id=parent.run_id,
+        checkpoint_id=checkpoint.checkpoint_id,
+        workspace_path=str(workspace),
+        instruction=instruction,
+        status=run.status,
+        error=error,
+    )
