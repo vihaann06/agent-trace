@@ -1,6 +1,10 @@
 # AgenTrace — Implementation Progress
 
-This file lets a fresh session resume development without prior conversation history.
+This file lets a fresh session resume development without prior conversation history. Read `README.md` and `docs/architecture.md` first.
+
+## Status
+
+**MVP 0 is complete.** Every item in the definition of done is met (see the checklist below). The next milestone is **MVP 1: real agent integration** (`docs/roadmap.md`).
 
 ## Completed milestones
 
@@ -11,41 +15,64 @@ This file lets a fresh session resume development without prior conversation his
 | 3 | SQLite persistence (`storage/database.py`) | c775d79 |
 | 4 | Content-addressed blob store + `Store` home layout | feeff08 |
 | 5 | Workspace scanning, safe paths, manifest diff (`core/artifacts.py`) | 5e11932 |
-| 6 | SDK tracer: events, workspace diffs, reads/writes, context edges, subagents, checkpoints | (this commit) |
+| 6 | SDK tracer: events, workspace diffs, reads/writes, context edges, subagents, checkpoints | 2308f91 |
+| 7 | Dependency graph + query layer (`core/graph.py`, `core/queries.py`) | 5b89ea9 |
+| 8 | Isolated checkpoint restoration + branching (`core/checkpoints.py`, `core/replay.py`) | 5795141 |
+| 9 | Deterministic demo agent, CLI, example script | 6503fa3 |
+| 10 | FastAPI backend + SSE | 16c5880 |
+| 11a | Dashboard scaffold, timeline, inspector | f102cc8 |
+| 11b | React Flow dependency graph | eaa5fc2 |
+| 11c | Slice highlighting + checkpoint fork UI | 62015cc |
+| 12 | LLM debugging tools + scripted/LLM debuggers | 039deba |
+| 13 | End-to-end integration tests | 45110da |
+| 14 | Documentation (README, architecture, roadmap, evaluation plan) | (this commit) |
 
-## Current milestone
+Note: the body of commit 6503fa3 lost two backtick-quoted words (`deduplicate`, `agentrace`) to shell expansion. History was not rewritten.
 
-7. Dependency graph + query functions.
+## Definition of done (MVP 0)
 
-## Remaining milestones (MVP 0)
-
-7. Dependency graph + queries (`core/graph.py`, `core/queries.py`)
-8. Checkpoint restoration + branching (`core/checkpoints.py`, `core/replay.py`)
-9. Deterministic demo agent
-10. Backend API
-11. Frontend dashboard
-12. LLM debugging tools
-13. End-to-end tests + docs
+- [x] Installable local SDK (`pip install -e ".[dev]"`, `from agentrace import AgenTrace`)
+- [x] Example agent persists a complete trace (`agentrace demo run`)
+- [x] Artifact versions and explicit dependencies recorded
+- [x] Dashboard with timeline, dependency graph and inspector
+- [x] Upstream/downstream traversal (API, dashboard, LLM tools)
+- [x] LLM tool schemas over the same core query operations
+- [x] Checkpoint restores workspace artifacts and agent state
+- [x] Fork from checkpoint with revised instructions (UI, API, CLI)
+- [x] Corrected branch passes validation; original branch intact
+- [x] Automated core tests pass (68)
+- [x] Frontend builds (`npm run build`)
+- [x] README has reproducible setup and demo instructions
 
 ## Architectural decisions
 
-- **IDs** are prefixed (`run_`, `evt_`, `art_`, `ckpt_`, `edge_`) so the graph engine can tell node kinds apart.
+- **One core, thin interfaces.** REST, dashboard and LLM tools all go through `TraceQueries` and `fork_from_checkpoint`.
+- **IDs are prefixed** (`run_`, `evt_`, `art_`, `ckpt_`, `edge_`) so the graph engine can tell node kinds apart.
 - **Edges point producer → consumer** and carry `metadata.evidence` (`workspace_diff`, `declared_read`, `declared_write`, `loop_convention`, `explicit`, `checkpoint_restore`, `event_order`).
-- **Writes are observed** by full workspace scans before/after each tool/validation event; **reads are declared only** (`record_read`). Changes between events are recorded with `produced_by_event_id = None` (unattributed).
-- `record_read` stores the blob at read time and links the exact version read by content hash.
-- `record_write` on unchanged content creates a `REWRITTEN` version (same hash, different provenance).
-- **Context edges** (`INVOKED`, `TOOL_RESULT`) follow an agent-loop convention: a top-level tool is invoked by the agent's latest model call; its result is consumed by the agent's next model call. They're labelled `loop_convention`, and excluded from default slices because in accumulating-context loops they connect every event to every earlier one.
-- Added edge types beyond the spec: `INVOKED` (model → tool it requested) and `RESTORED_FROM` (parent-run version → restored copy in a fork).
-- **Checkpoints** (position `before`) are captured before every top-level tool call of the root agent: JSON adapter state + workspace manifest (path → hash, size, mode, artifact_version_id).
-- Symlinks are never followed; default ignores cover VCS, venvs, node_modules, caches and secret-like files.
-- Runtime data lives in `AGENTRACE_HOME` (default `~/.agentrace`): `agentrace.db`, `blobs/`, `workspaces/`.
+- **Writes are observed, reads are declared.** Full workspace scans happen around each tool or validation event. Diffs are always taken against the tracer's tracked state, which makes nested events attribute correctly. Changes found between events are unattributed (`produced_by_event_id = None`).
+- `record_read` stores the blob at read time and links the exact version read by content hash. `record_write` on unchanged bytes creates a `REWRITTEN` version, which has the same hash but different provenance.
+- **Context edges** (`INVOKED`, `TOOL_RESULT`) are an agent-loop convention. They are excluded from default slices because they would make every event depend on every earlier one.
+- **Added edge types:** `INVOKED` (model → tool it requested) and `RESTORED_FROM` (parent version → fork's restored version, so slices cross into preserved work).
+- **Checkpoints** are taken `before` every top-level tool call of the root agent. They hold JSON adapter state and a manifest (hash, size, mode, version id).
+- **Forks** restore into `AGENTRACE_HOME/workspaces/<run_id>` (which must be empty) through a registered adapter factory. Adapters must re-plan the pending call on `resume(instruction)`. The server registers the demo adapter by importing `agentrace.demo`.
+- **Graph** is derived on demand from SQLite (NetworkX `MultiDiGraph`). It spans the run's lineage and its descendants.
+- **Live updates** use SSE with server-side polling of SQLite every 0.5 s, because the SDK writes from another process.
+- **Frontend** is Next.js 15.5 (backport line) + React 19 + Tailwind 4 + `@xyflow/react` 12, with exact pinned versions and no ESLint. The graph layout is custom: a time axis with artifacts under their producers, so no dagre dependency is needed.
+- **LLM debugger** uses the Anthropic SDK manual tool loop (`client.beta.messages.create`), model `claude-opus-5-5`, effort `high`, and server-side refusal fallbacks (`fallbacks="default"`). Structured output comes from a `submit_diagnosis` tool validated with Pydantic, because forced `tool_choice` is unavailable on this model. `anthropic` is an optional extra.
+- `fork_checkpoint` in the LLM toolbox requires `allow_fork=True` (`--allow-fork`).
 
-## Known limitations
+## Known limitations and open issues
 
-- Every tracked event re-hashes the whole workspace (O(bytes) per tool call).
-- Context edges are a convention, not observed data flow.
-- Synchronous, single-threaded, one active run per tracer.
+- Synchronous, single-threaded, one active run per tracer. Subagents are recorded but not checkpointed.
+- O(total bytes) workspace re-hash per tracked event. There is no shell or subprocess provenance.
+- Custom ignore globs are not persisted with the run, so forks use only the default ignores.
+- Forks run synchronously inside the HTTP request, serialized by a process-wide lock.
+- The demo planner and `ScriptedDebugger` are deterministic stand-ins. The scripted heuristic (largest same-format line loss) is demo-specific.
+- `--mode llm` has been tested only against a fake client in the test suite. It has not been run against the live API in this session, to avoid spending without approval. The SDK signature (`fallbacks`, `output_config`, `betas`) was checked against `anthropic` 2.14.0.
+- The Starlette `TestClient` emits a deprecation warning about `httpx` vs `httpx2`. It is harmless.
 
 ## Test results
 
-- Milestone 6: `pytest` → 35 passed.
+- `pytest`: **68 passed** (models, database, blobs, workspace, tracer, queries, replay, demo, API, debugger, end-to-end).
+- `cd frontend && npm run build`: compiled successfully (static `/` route, ~110 kB first load).
+- Manual browser check (headless Chrome via puppeteer-core in a scratch directory): Run demo → inspect failed validation → upstream slice → select `deduplicate` → fork with corrective instruction → branch shows *validation passed*.
