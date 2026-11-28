@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, ApiError } from "@/lib/api";
 import type { CheckpointSummary, Run, RunGraph, RunSummary, TraceEvent } from "@/lib/types";
+import GraphView from "./GraphView";
 import Inspector from "./Inspector";
 import Timeline from "./Timeline";
 import TopBar from "./TopBar";
@@ -179,7 +180,15 @@ export default function Dashboard() {
             onSelect={setSelected}
           />
           <main className="relative min-w-0 flex-1 bg-zinc-50">
-            <div className="flex h-full items-center justify-center text-zinc-400">dependency graph</div>
+            {current && (
+              <GraphView
+                key={current.runId}
+                graph={current.graph}
+                selectedId={selected}
+                highlight={null}
+                onSelect={setSelected}
+              />
+            )}
           </main>
           <Inspector
             runId={runId}
