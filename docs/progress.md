@@ -4,7 +4,7 @@ This file lets a fresh session resume development without prior conversation his
 
 ## Status
 
-**MVP 0 is complete.** Every item in the definition of done is met (see the checklist below). The next milestone is **MVP 1: real agent integration** (`docs/roadmap.md`).
+**MVP 0 is complete.** It also has a real-model harness: `tests/qwen_harness/` runs Qwen3-4B-Instruct (4-bit MLX, served by `mlx_lm.server`) through a CS2680-style tool loop, traced end to end. That includes a real-model fork that fixed a failing run (see its README). Every item in the definition of done is met (see the checklist below). The next milestone is **MVP 1: real agent integration** (`docs/roadmap.md`).
 
 ## Completed milestones
 
@@ -25,7 +25,9 @@ This file lets a fresh session resume development without prior conversation his
 | 11c | Slice highlighting + checkpoint fork UI | 62015cc |
 | 12 | LLM debugging tools + scripted/LLM debuggers | 039deba |
 | 13 | End-to-end integration tests | 45110da |
-| 14 | Documentation (README, architecture, roadmap, evaluation plan) | (this commit) |
+| 14 | Documentation (README, architecture, roadmap, evaluation plan) | 1cae2cb |
+| 15 | Server loads extra adapters from `AGENTRACE_ADAPTER_MODULES` | 9219082 |
+| 16 | Qwen tool-calling harness under `tests/qwen_harness` (real open-source model, traced) | 39914ff |
 
 Note: the body of commit 6503fa3 lost two backtick-quoted words (`deduplicate`, `agentrace`) to shell expansion. History was not rewritten.
 
@@ -60,11 +62,18 @@ Note: the body of commit 6503fa3 lost two backtick-quoted words (`deduplicate`, 
 - **Frontend** is Next.js 15.5 (backport line) + React 19 + Tailwind 4 + `@xyflow/react` 12, with exact pinned versions and no ESLint. The graph layout is custom: a time axis with artifacts under their producers, so no dagre dependency is needed.
 - **LLM debugger** uses the Anthropic SDK manual tool loop (`client.beta.messages.create`), model `claude-opus-5-5`, effort `high`, and server-side refusal fallbacks (`fallbacks="default"`). Structured output comes from a `submit_diagnosis` tool validated with Pydantic, because forced `tool_choice` is unavailable on this model. `anthropic` is an optional extra.
 - `fork_checkpoint` in the LLM toolbox requires `allow_fork=True` (`--allow-fork`).
+- **Qwen harness** (`tests/qwen_harness`) mirrors `cs2680/assignment5/starter_code/src`: OpenAI-compatible client, `_schema` tools, `(text, is_error)` dispatcher, `assistant_message`, a step-capped loop ending on `done`.
+  - The course model, Qwen3.6-35B-A3B, is about 20 GB at 4-bit, too big for a 16 GB M2. Locally it uses `mlx-community/Qwen3-4B-Instruct-2507-4bit`.
+  - Model-call events record only the new messages since the last call, to avoid O(n²) trace storage.
+  - Small-model aids are visible in tool outputs: a string-literal-aware repair of double-escaped newlines in `.py` files (only if that makes the file compile), and a stdlib hint on `ModuleNotFoundError`.
+- The **server imports `AGENTRACE_ADAPTER_MODULES`** (resolved from the cwd) so external adapters can serve dashboard forks.
 
 ## Known limitations and open issues
 
 - Synchronous, single-threaded, one active run per tracer. Subagents are recorded but not checkpointed.
 - O(total bytes) workspace re-hash per tracked event. There is no shell or subprocess provenance.
+- **Empty directories are not versioned or restored.** Manifests hold files only. This was found by the Qwen harness fork test, and the task now asks the agent to create `out/`.
+- `run_python` in the Qwen harness runs model-written code on the host (timeout plus workspace cwd only); it is not a sandbox.
 - Custom ignore globs are not persisted with the run, so forks use only the default ignores.
 - Forks run synchronously inside the HTTP request, serialized by a process-wide lock.
 - The demo planner and `ScriptedDebugger` are deterministic stand-ins. The scripted heuristic (largest same-format line loss) is demo-specific.
@@ -73,6 +82,6 @@ Note: the body of commit 6503fa3 lost two backtick-quoted words (`deduplicate`, 
 
 ## Test results
 
-- `pytest`: **68 passed** (models, database, blobs, workspace, tracer, queries, replay, demo, API, debugger, end-to-end).
+- `pytest`: **74 passed, 1 skipped**. The skipped test is the opt-in live Qwen test (`QWEN_LIVE=1`), which passed against a local `mlx_lm.server` (Qwen3-4B, done in 10 steps). Before the harness was added: 68 passed (models, database, blobs, workspace, tracer, queries, replay, demo, API, debugger, end-to-end).
 - `cd frontend && npm run build`: compiled successfully (static `/` route, ~110 kB first load).
 - Manual browser check (headless Chrome via puppeteer-core in a scratch directory): Run demo → inspect failed validation → upstream slice → select `deduplicate` → fork with corrective instruction → branch shows *validation passed*.
