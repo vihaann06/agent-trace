@@ -69,6 +69,15 @@ def cmd_runs(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_serve(args: argparse.Namespace) -> int:
+    import uvicorn
+
+    from agentrace.server.app import create_app
+
+    uvicorn.run(create_app(args.home), host=args.host, port=args.port, log_level="info")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="agentrace", description=__doc__)
     p.add_argument("--home", default=None, help="data directory (default: $AGENTRACE_HOME or ~/.agentrace)")
@@ -88,6 +97,11 @@ def build_parser() -> argparse.ArgumentParser:
     fork.set_defaults(func=cmd_fork)
 
     sub.add_parser("runs", help="list recorded runs").set_defaults(func=cmd_runs)
+
+    serve = sub.add_parser("serve", help="start the API server (localhost only by default)")
+    serve.add_argument("--host", default="127.0.0.1")
+    serve.add_argument("--port", type=int, default=8000)
+    serve.set_defaults(func=cmd_serve)
 
     return p
 
