@@ -78,6 +78,12 @@ def cmd_serve(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_diagnose(args: argparse.Namespace) -> int:
+    from agentrace.debugger.agent import main as diagnose_main
+
+    return diagnose_main(args)
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="agentrace", description=__doc__)
     p.add_argument("--home", default=None, help="data directory (default: $AGENTRACE_HOME or ~/.agentrace)")
@@ -102,6 +108,14 @@ def build_parser() -> argparse.ArgumentParser:
     serve.add_argument("--host", default="127.0.0.1")
     serve.add_argument("--port", type=int, default=8000)
     serve.set_defaults(func=cmd_serve)
+
+    diag = sub.add_parser("diagnose", help="diagnose a failed run with the debugging agent")
+    diag.add_argument("run_id")
+    diag.add_argument("--mode", choices=["scripted", "llm"], default="scripted",
+                      help="scripted = deterministic demo heuristic; llm = Claude via native tool use")
+    diag.add_argument("--model", default=None, help="LLM model id (default: claude-opus-5-5)")
+    diag.add_argument("--allow-fork", action="store_true", help="authorize the fork_checkpoint tool")
+    diag.set_defaults(func=cmd_diagnose)
 
     return p
 
