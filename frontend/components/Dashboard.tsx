@@ -2,9 +2,19 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, ApiError } from "@/lib/api";
-import type { CheckpointSummary, Run, RunGraph, RunSummary, TraceEvent } from "@/lib/types";
-import GraphView from "./GraphView";
+import type {
+  CheckpointSummary,
+  DependencySlice,
+  ForkResult,
+  Run,
+  RunGraph,
+  RunSummary,
+  TraceEvent,
+} from "@/lib/types";
+import ForkPanel from "./ForkPanel";
+import GraphView, { type Highlight } from "./GraphView";
 import Inspector from "./Inspector";
+import SlicePanel from "./SlicePanel";
 import Timeline from "./Timeline";
 import TopBar from "./TopBar";
 
@@ -38,6 +48,10 @@ export default function Dashboard() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
+  const [slice, setSlice] = useState<DependencySlice | null>(null);
+  const [preset, setPreset] = useState("default");
+  const [sliceLoading, setSliceLoading] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
   const loadSeq = useRef(0);
 
   const loadRuns = useCallback(async () => {
@@ -98,8 +112,48 @@ export default function Dashboard() {
 
   const selectRun = useCallback((id: string) => {
     setSelected(null);
+    setSlice(null);
     setRunId(id);
   }, []);
+
+  useEffect(() => setSlice(null), [runId]);
+
+  const traverse = useCallback(
+    async (direction: "upstream" | "downstream", rootId?: string, edgePreset?: string) => {
+      const root = rootId ?? selected;
+      if (!root) return;
+      setSliceLoading(true);
+      try {
+        setSlice(await api.slice(root, direction, edgePreset ?? preset));
+      } catch (e) {
+        setError((e as Error).message);
+      } finally {
+        setSliceLoading(false);
+      }
+    },
+    [selected, preset],
+  );
+
+  const changePreset = useCallback(
+    (p: string) => {
+      setPreset(p);
+      if (slice) traverse(slice.direction, slice.root_id, p);
+    },
+    [slice, traverse],
+  );
+
+  const highlight: Highlight | null = useMemo(
+    () =>
+      slice
+        ? {
+            rootId: slice.root_id,
+            direction: slice.direction,
+            nodes: new Set(slice.nodes.map((n) => n.node_id)),
+            edges: new Set(slice.edges.map((e) => e.edge_id)),
+          }
+        : null,
+    [slice],
+  );
 
   const graphNodeIds = useMemo(() => new Set(data?.graph.nodes.map((n) => n.node_id) ?? []), [data]);
 
@@ -124,6 +178,17 @@ export default function Dashboard() {
       }
     },
     [runId, graphNodeIds],
+  );
+
+  const onForked = useCallback(
+    async (result: ForkResult) => {
+      await loadRuns();
+      selectRun(result.run_id);
+      setNotice(
+        `Forked ${result.run_id} from ${result.checkpoint_id} — branch ${result.status}. The original run is unchanged.`,
+      );
+    },
+    [loadRuns, selectRun],
   );
 
   const startDemo = useCallback(async () => {
@@ -165,6 +230,14 @@ export default function Dashboard() {
           </button>
         </div>
       )}
+      {notice && (
+        <div className="flex items-center justify-between border-b border-indigo-200 bg-indigo-50 px-3 py-1.5 text-indigo-800">
+          <span>{notice}</span>
+          <button className="text-[11px] underline" onClick={() => setNotice(null)}>
+            dismiss
+          </button>
+        </div>
+      )}
       {!runId && !error && (
         <div className="flex flex-1 items-center justify-center text-zinc-500">
           No runs recorded yet. Click “Run demo agent” or run <code className="mx-1 font-mono">agentrace demo run</code>.
@@ -176,7 +249,7 @@ export default function Dashboard() {
             events={current?.events ?? []}
             checkpointEventIds={checkpointEventIds}
             selectedId={selected}
-            highlighted={null}
+            highlighted={highlight?.nodes ?? null}
             onSelect={setSelected}
           />
           <main className="relative min-w-0 flex-1 bg-zinc-50">
@@ -185,7 +258,7 @@ export default function Dashboard() {
                 key={current.runId}
                 graph={current.graph}
                 selectedId={selected}
-                highlight={null}
+                highlight={highlight}
                 onSelect={setSelected}
               />
             )}
@@ -197,6 +270,22 @@ export default function Dashboard() {
             checkpoints={current?.checkpoints ?? []}
             onNavigate={navigate}
             refreshKey={refreshKey}
+            sliceControls={
+              <SlicePanel
+                canTraverse={!!selected}
+                slice={slice}
+                preset={preset}
+                onPreset={changePreset}
+                onTraverse={(d) => traverse(d)}
+                onClear={() => setSlice(null)}
+                onNavigate={navigate}
+                currentRunId={runId}
+                loading={sliceLoading}
+              />
+            }
+            forkPanel={(checkpoint: CheckpointSummary) => (
+              <ForkPanel key={checkpoint.checkpoint_id} checkpoint={checkpoint} onForked={onForked} />
+            )}
           />
         </div>
       )}
