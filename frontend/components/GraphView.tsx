@@ -13,6 +13,7 @@ import {
   useReactFlow,
   type Edge as RFEdge,
   type Node as RFNode,
+  type NodeChange,
   type NodeProps,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
@@ -72,7 +73,7 @@ const EventNode = memo(function EventNode({ data }: NodeProps<RFNode<EventData>>
   return (
     <div
       style={{ width: NODE_W }}
-      className={`node-in cursor-pointer rounded-md border px-2 py-1.5 shadow-sm transition-opacity hover:shadow ${border} ${ringClass(data.selected, data.root)} ${data.dim ? "opacity-20" : ""}`}
+      className={`node-in cursor-grab rounded-md border px-2 py-1.5 shadow-sm transition-opacity hover:shadow active:cursor-grabbing ${border} ${ringClass(data.selected, data.root)} ${data.dim ? "opacity-20" : ""}`}
     >
       <Handle type="target" position={Position.Left} id="l" className={handle} />
       <Handle type="source" position={Position.Right} id="r" className={handle} />
@@ -102,7 +103,7 @@ const ArtifactNode = memo(function ArtifactNode({ data }: NodeProps<RFNode<Artif
   return (
     <div
       style={{ width: NODE_W }}
-      className={`node-in cursor-pointer rounded-md border border-amber-300 bg-amber-50/70 px-2 py-1 shadow-sm transition-opacity hover:shadow ${ringClass(data.selected, data.root)} ${data.dim ? "opacity-20" : ""}`}
+      className={`node-in cursor-grab rounded-md border border-amber-300 bg-amber-50/70 active:cursor-grabbing px-2 py-1 shadow-sm transition-opacity hover:shadow ${ringClass(data.selected, data.root)} ${data.dim ? "opacity-20" : ""}`}
     >
       <Handle type="target" position={Position.Top} id="t" style={{ left: "35%" }} className={handle} />
       <Handle type="source" position={Position.Right} id="r" className={handle} />
@@ -240,6 +241,30 @@ function layout(graph: RunGraph, showModel: boolean, targetAspect: number) {
   return { pos, columns };
 }
 
+// --- user-moved nodes, remembered per run --------------------------------------------------------
+// Stored as offsets from each node's automatic position, so nudges survive the layout re-flowing
+// (panel resized, live run grew) instead of leaving nodes stranded on top of others.
+
+type Positions = Record<string, { x: number; y: number }>;
+const positionsKey = (runId: string) => `agentrace.offsets.${runId}`;
+
+function loadPositions(runId: string): Positions {
+  try {
+    return JSON.parse(window.localStorage.getItem(positionsKey(runId)) ?? "{}") ?? {};
+  } catch {
+    return {};
+  }
+}
+
+function savePositions(runId: string, positions: Positions) {
+  try {
+    if (Object.keys(positions).length) window.localStorage.setItem(positionsKey(runId), JSON.stringify(positions));
+    else window.localStorage.removeItem(positionsKey(runId));
+  } catch {
+    /* ignore */
+  }
+}
+
 function Popover({
   label,
   children,
@@ -280,7 +305,30 @@ function GraphInner({ graph, selectedId, inspectorOpen = false, aspect = 1.6, li
   // Live runs: re-fit as nodes arrive, until the user pans/zooms (then "Follow live" resumes).
   const [following, setFollowing] = useState(true);
 
-  const { pos: positions, columns } = useMemo(() => layout(graph, showModel, aspect), [graph, showModel, aspect]);
+  const { pos: auto, columns } = useMemo(() => layout(graph, showModel, aspect), [graph, showModel, aspect]);
+
+  // Dragged nodes keep their offset from the automatic layout; the rest follow it exactly.
+  const [moved, setMoved] = useState<Positions>(() => (typeof window === "undefined" ? {} : loadPositions(graph.run_id)));
+  useEffect(() => {
+    const t = window.setTimeout(() => savePositions(graph.run_id, moved), 300);
+    return () => window.clearTimeout(t);
+  }, [graph.run_id, moved]);
+  const positions = useMemo(() => {
+    const m = new Map(auto);
+    for (const [id, d] of Object.entries(moved)) {
+      const base = m.get(id);
+      if (base) m.set(id, { x: base.x + d.x, y: base.y + d.y });
+    }
+    return m;
+  }, [auto, moved]);
+  const onNodesChange = (changes: NodeChange[]) => {
+    const updates: Positions = {};
+    for (const c of changes) {
+      const base = c.type === "position" && c.position ? auto.get(c.id) : undefined;
+      if (base && c.type === "position" && c.position) updates[c.id] = { x: c.position.x - base.x, y: c.position.y - base.y };
+    }
+    if (Object.keys(updates).length) setMoved((m) => ({ ...m, ...updates }));
+  };
 
   const nodes: RFNode[] = useMemo(() => {
     return graph.nodes
@@ -378,10 +426,12 @@ function GraphInner({ graph, selectedId, inspectorOpen = false, aspect = 1.6, li
         edges={edges}
         nodeTypes={nodeTypes}
         onNodeClick={(_, n) => onSelect(n.id)}
+        onNodesChange={onNodesChange}
         onMoveStart={(event) => {
           if (event && live) setFollowing(false); // a user gesture, not a programmatic fit
         }}
-        nodesDraggable={false}
+        nodesDraggable
+        nodeDragThreshold={4}
         nodesConnectable={false}
         fitView
         fitViewOptions={{ padding: 0.06, maxZoom: 1 }}
@@ -413,6 +463,15 @@ function GraphInner({ graph, selectedId, inspectorOpen = false, aspect = 1.6, li
             <input type="checkbox" checked={showSequential} onChange={(e) => setShowSequential(e.target.checked)} />{" "}
             sequential edges
           </label>
+          <button
+            type="button"
+            disabled={Object.keys(moved).length === 0}
+            onClick={() => setMoved({})}
+            className="mt-1.5 w-full rounded border border-zinc-300 px-2 py-0.5 text-left text-[11.5px] hover:bg-zinc-50 disabled:opacity-40"
+            title="Put dragged nodes back in the automatic layout"
+          >
+            Reset layout{Object.keys(moved).length ? ` (${Object.keys(moved).length} moved)` : ""}
+          </button>
         </Popover>
         <Popover label="Legend" position="bottom-right">
           <div className="mb-1.5 space-y-0.5">

@@ -29,7 +29,7 @@ export default function Timeline({
   }, [follow, events.length]);
 
   return (
-    <aside className="flex w-56 shrink-0 flex-col border-l border-zinc-200 bg-white">
+    <div className="flex h-full flex-col bg-white">
       <div className="flex h-8 items-center justify-between border-b border-zinc-200 px-3">
         <span className="text-[10.5px] font-semibold uppercase tracking-wider text-zinc-500">Timeline</span>
         <span className="text-[11px] text-zinc-400">{events.length} events</span>
@@ -67,6 +67,6 @@ export default function Timeline({
           );
         })}
       </div>
-    </aside>
+    </div>
   );
 }

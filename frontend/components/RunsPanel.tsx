@@ -83,7 +83,7 @@ export default function RunsPanel({
 
   if (collapsed) {
     return (
-      <aside className="flex w-10 shrink-0 flex-col items-center gap-2 border-r border-zinc-200 bg-white py-2">
+      <div className="flex h-full flex-col items-center gap-2 bg-white py-2">
         <button
           onClick={onToggle}
           title="Show runs"
@@ -97,7 +97,7 @@ export default function RunsPanel({
             {live.length}
           </span>
         )}
-      </aside>
+      </div>
     );
   }
 
@@ -122,7 +122,7 @@ export default function RunsPanel({
   ];
 
   return (
-    <aside className="flex w-60 shrink-0 flex-col border-r border-zinc-200 bg-white">
+    <div className="flex h-full flex-col bg-white">
       <div className="relative flex h-10 shrink-0 items-center justify-between border-b border-zinc-200 pl-3 pr-1.5">
         <span className="text-[10.5px] font-semibold uppercase tracking-wider text-zinc-500">Runs</span>
         <div className="flex items-center gap-0.5">
@@ -195,6 +195,6 @@ export default function RunsPanel({
           </div>
         )}
       </div>
-    </aside>
+    </div>
   );
 }

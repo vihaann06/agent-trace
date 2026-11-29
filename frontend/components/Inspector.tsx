@@ -16,6 +16,20 @@ import { Json, Mono, Section, StatusBadge, TypePill, durationMs, formatBytes, pr
 
 type Navigate = (nodeId: string, runId?: string) => void;
 
+function BackButton({ onBack }: { onBack: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onBack}
+      title="Back to the timeline (Esc)"
+      aria-label="Back to the timeline"
+      className="-ml-1 shrink-0 rounded px-1.5 py-0.5 text-[15px] leading-none text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900"
+    >
+      ←
+    </button>
+  );
+}
+
 /** "#6 deduplicate" for events we know about, a short id otherwise. */
 function useLabel(eventsById: Map<string, TraceEvent>) {
   return (id: string | null | undefined) => {
@@ -93,6 +107,7 @@ function EventInspector({
   checkpoints,
   eventsById,
   onNavigate,
+  onBack,
   sliceControls,
   forkPanel,
 }: {
@@ -100,6 +115,7 @@ function EventInspector({
   checkpoints: CheckpointSummary[];
   eventsById: Map<string, TraceEvent>;
   onNavigate: Navigate;
+  onBack: () => void;
   sliceControls?: React.ReactNode;
   forkPanel?: (checkpoint: CheckpointSummary) => React.ReactNode;
 }) {
@@ -123,8 +139,9 @@ function EventInspector({
 
   return (
     <>
-      <div className="border-b border-zinc-100 px-4 pb-3 pt-1">
+      <div className="sticky top-0 z-10 border-b border-zinc-100 bg-white px-3 pb-3 pt-3">
         <div className="flex items-center gap-2">
+          <BackButton onBack={onBack} />
           <TypePill type={e.event_type} />
           <span className="min-w-0 truncate text-[15px] font-semibold">
             {e.event_type === "user_message" ? "Your message" : e.name}
@@ -133,7 +150,7 @@ function EventInspector({
             <StatusBadge status={e.status} />
           </span>
         </div>
-        <div className="mt-1 text-[11.5px] text-zinc-500">
+        <div className="mt-1 pl-7 text-[11.5px] text-zinc-500">
           step #{e.sequence_number} · {durationMs(e.started_at, e.completed_at)}
           {files && <> · {files}</>}
         </div>
@@ -251,12 +268,14 @@ function ArtifactInspector({
   runId,
   eventsById,
   onNavigate,
+  onBack,
   sliceControls,
 }: {
   version: ArtifactVersion;
   runId: string;
   eventsById: Map<string, TraceEvent>;
   onNavigate: Navigate;
+  onBack: () => void;
   sliceControls?: React.ReactNode;
 }) {
   const label = useLabel(eventsById);
@@ -328,13 +347,14 @@ function ArtifactInspector({
 
   return (
     <>
-      <div className="border-b border-zinc-100 px-4 pb-3 pt-1">
+      <div className="sticky top-0 z-10 border-b border-zinc-100 bg-white px-3 pb-3 pt-3">
         <div className="flex items-center gap-2">
+          <BackButton onBack={onBack} />
           <span className="text-amber-600">▤</span>
           <span className="min-w-0 truncate font-mono text-[14px] font-semibold">{version.path}</span>
           <span className="ml-auto shrink-0 rounded bg-zinc-100 px-1.5 py-0.5 text-[11px]">{version.change_type}</span>
         </div>
-        <div className="mt-1 text-[11.5px] text-zinc-500">
+        <div className="mt-1 pl-7 text-[11.5px] text-zinc-500">
           {origin} · {formatBytes(version.size_bytes)}
         </div>
       </div>
@@ -387,16 +407,21 @@ function RunOverview({
   summary,
   checkpoints,
   onNavigate,
+  onBack,
 }: {
   summary: RunSummary;
   checkpoints: CheckpointSummary[];
   onNavigate: Navigate;
+  onBack: () => void;
 }) {
   const run = summary.run;
   return (
     <>
-      <div className="border-b border-zinc-100 px-4 pb-3 pt-1">
-        <div className="text-[15px] font-semibold">Run overview</div>
+      <div className="border-b border-zinc-100 px-3 pb-3 pt-3">
+        <div className="flex items-center gap-2">
+          <BackButton onBack={onBack} />
+          <span className="text-[15px] font-semibold">Run overview</span>
+        </div>
         <div className="mt-1 text-[12.5px] leading-snug text-zinc-700">{run.task}</div>
         {run.instruction && (
           <div className="mt-2 rounded border border-indigo-200 bg-indigo-50 p-2 text-[12px] text-indigo-900">
@@ -479,8 +504,7 @@ export default function Inspector({
   checkpoints,
   events,
   onNavigate,
-  onClose,
-  onShowOverview,
+  onBack,
   refreshKey,
   sliceControls,
   forkPanel,
@@ -491,8 +515,7 @@ export default function Inspector({
   checkpoints: CheckpointSummary[];
   events: TraceEvent[];
   onNavigate: Navigate;
-  onClose: () => void;
-  onShowOverview: () => void;
+  onBack: () => void; // back to the timeline
   refreshKey: number;
   sliceControls?: React.ReactNode;
   forkPanel?: (checkpoint: CheckpointSummary) => React.ReactNode;
@@ -501,6 +524,9 @@ export default function Inspector({
   const [artifact, setArtifact] = useState<ArtifactVersion | null>(null);
   const [error, setError] = useState<string | null>(null);
   const eventsById = new Map(events.map((e) => [e.event_id, e]));
+  const loaded =
+    (eventDetail !== null && eventDetail.event.event_id === nodeId) ||
+    (artifact !== null && artifact.artifact_version_id === nodeId);
 
   useEffect(() => {
     setError(null);
@@ -522,32 +548,28 @@ export default function Inspector({
   }, [nodeId, refreshKey]);
 
   return (
-    <aside className="scroll-thin flex w-[400px] shrink-0 flex-col overflow-y-auto border-l border-zinc-200 bg-white">
-      <div className="sticky top-0 z-10 flex h-9 shrink-0 items-center justify-between bg-white px-4">
-        {nodeId ? (
-          <button className="text-[11.5px] text-zinc-500 hover:text-zinc-900" onClick={onShowOverview}>
-            ← Run overview
-          </button>
-        ) : (
-          <span />
-        )}
-        <button
-          className="rounded px-1.5 text-[16px] leading-none text-zinc-400 hover:bg-zinc-100 hover:text-zinc-900"
-          onClick={onClose}
-          title="Close (Esc)"
-          aria-label="Close inspector"
-        >
-          ×
-        </button>
-      </div>
-      {error && <div className="m-3 rounded border border-red-200 bg-red-50 p-2 text-red-700">{error}</div>}
-      {!nodeId && summary && <RunOverview summary={summary} checkpoints={checkpoints} onNavigate={onNavigate} />}
+    <div className="scroll-thin h-full overflow-y-auto bg-white">
+      {nodeId && !error && !loaded && (
+        <div className="flex items-center gap-2 px-3 pt-3 text-zinc-400">
+          <BackButton onBack={onBack} /> loading…
+        </div>
+      )}
+      {error && (
+        <div className="px-3 pt-3">
+          <BackButton onBack={onBack} />
+          <div className="mt-2 rounded border border-red-200 bg-red-50 p-2 text-red-700">{error}</div>
+        </div>
+      )}
+      {!nodeId && summary && (
+        <RunOverview summary={summary} checkpoints={checkpoints} onNavigate={onNavigate} onBack={onBack} />
+      )}
       {nodeId && eventDetail && eventDetail.event.event_id === nodeId && (
         <EventInspector
           detail={eventDetail}
           checkpoints={checkpoints}
           eventsById={eventsById}
           onNavigate={onNavigate}
+          onBack={onBack}
           sliceControls={sliceControls}
           forkPanel={forkPanel}
         />
@@ -558,9 +580,10 @@ export default function Inspector({
           runId={runId}
           eventsById={eventsById}
           onNavigate={onNavigate}
+          onBack={onBack}
           sliceControls={sliceControls}
         />
       )}
-    </aside>
+    </div>
   );
 }

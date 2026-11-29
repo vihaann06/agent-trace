@@ -17,15 +17,14 @@ import ForkPanel from "./ForkPanel";
 import GraphView, { type Highlight } from "./GraphView";
 import Inspector from "./Inspector";
 import LiveBar from "./LiveBar";
+import ResizeHandle, { usePanelWidth } from "./ResizeHandle";
 import RunsPanel from "./RunsPanel";
 import SlicePanel from "./SlicePanel";
 import Timeline from "./Timeline";
 import TopBar from "./TopBar";
 
 const RUNS_POLL_MS = 2000; // the runs panel picks up runs started anywhere (SDK in another process)
-const RUNS_PANEL_W = 240;
 const RUNS_PANEL_COLLAPSED_W = 40;
-const TIMELINE_W = 224;
 const TOPBAR_H = 44;
 
 interface RunData {
@@ -51,18 +50,19 @@ function writeUrl(run: string | null, node: string | null) {
   window.history.replaceState(null, "", qs ? `?${qs}` : window.location.pathname);
 }
 
-/** Width/height of the graph area with the inspector closed (stable while it opens and closes). */
-function useGraphAspect(runsCollapsed: boolean): number {
+/**
+ * Width/height of the graph area next to the timeline (stable while the inspector opens and
+ * closes). Recomputed when a panel resize ends, not on every pixel, so the layout doesn't jump.
+ */
+function useGraphAspect(leftWidth: number, rightWidth: number): number {
   const [aspect, setAspect] = useState(1.6);
   useEffect(() => {
-    const update = () => {
-      const left = runsCollapsed ? RUNS_PANEL_COLLAPSED_W : RUNS_PANEL_W;
-      setAspect(Math.max(0.8, (window.innerWidth - left - TIMELINE_W) / Math.max(300, window.innerHeight - TOPBAR_H)));
-    };
+    const update = () =>
+      setAspect(Math.max(0.6, (window.innerWidth - leftWidth - rightWidth) / Math.max(300, window.innerHeight - TOPBAR_H)));
     update();
     window.addEventListener("resize", update);
     return () => window.removeEventListener("resize", update);
-  }, [runsCollapsed]);
+  }, [leftWidth, rightWidth]);
   return aspect;
 }
 
@@ -130,7 +130,13 @@ export default function Dashboard() {
   const [notice, setNotice] = useState<string | null>(null);
   const [overviewOpen, setOverviewOpen] = useState(false);
   const loadSeq = useRef(0);
-  const aspect = useGraphAspect(runsCollapsed);
+  const runsPanel = usePanelWidth("agentrace.width.runs", 240, 180, 480);
+  const timelinePanel = usePanelWidth("agentrace.width.timeline", 260, 200, 560);
+  const inspectorPanel = usePanelWidth("agentrace.width.inspector", 400, 320, 760);
+  // widths the graph layout is fitted to (updated when a drag ends)
+  const [layoutWidths, setLayoutWidths] = useState<{ runs: number; timeline: number } | null>(null);
+  const leftWidth = runsCollapsed ? RUNS_PANEL_COLLAPSED_W : (layoutWidths?.runs ?? runsPanel.width);
+  const aspect = useGraphAspect(leftWidth, layoutWidths?.timeline ?? timelinePanel.width);
 
   const loadItems = useCallback(async () => {
     const list = await api.runsOverview();
@@ -209,12 +215,12 @@ export default function Dashboard() {
     setRunId(id);
   }, []);
 
-  // The inspector is hidden until a node is selected (or the run overview is requested).
-  const closeInspector = useCallback(() => {
+  // The right panel shows the timeline; selecting a node (or Run info) swaps in the inspector.
+  const backToTimeline = useCallback(() => {
     setSelected(null);
     setOverviewOpen(false);
-    setSlice(null);
   }, []);
+  const inspectorOpen = !!selected || overviewOpen;
 
   const showOverview = useCallback(() => {
     setSelected(null);
@@ -222,18 +228,27 @@ export default function Dashboard() {
   }, []);
 
   const toggleRunInfo = useCallback(() => {
-    if (overviewOpen && !selected) closeInspector();
+    if (overviewOpen && !selected) backToTimeline();
     else showOverview();
-  }, [overviewOpen, selected, closeInspector, showOverview]);
+  }, [overviewOpen, selected, backToTimeline, showOverview]);
 
+  // Esc steps back: inspector -> timeline, then clears a highlighted slice.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
-      if (e.key === "Escape" && !(target && ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName))) closeInspector();
+      if (e.key !== "Escape" || (target && ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName))) return;
+      if (inspectorOpen) backToTimeline();
+      else setSlice(null);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [closeInspector]);
+  }, [inspectorOpen, backToTimeline]);
+
+  // Freeze the widths the graph is fitted to while a panel is being dragged.
+  const freezeLayout = useCallback(
+    () => setLayoutWidths((l) => l ?? { runs: runsPanel.width, timeline: timelinePanel.width }),
+    [runsPanel.width, timelinePanel.width],
+  );
 
   const traverse = useCallback(
     async (direction: "upstream" | "downstream", rootId?: string, edgePreset?: string) => {
@@ -373,23 +388,31 @@ export default function Dashboard() {
         </div>
       )}
       <div className="flex min-h-0 flex-1">
-        <RunsPanel
-          items={items}
-          selectedRunId={runId}
-          launchers={launchers}
-          launching={launching}
-          collapsed={runsCollapsed}
-          onSelect={selectRun}
-          onLaunch={launch}
-          onToggle={() => setRunsCollapsed((c) => !c)}
-        />
+        <aside
+          style={{ width: runsCollapsed ? RUNS_PANEL_COLLAPSED_W : runsPanel.width }}
+          className="relative shrink-0 border-r border-zinc-200 bg-white"
+        >
+          <RunsPanel
+            items={items}
+            selectedRunId={runId}
+            launchers={launchers}
+            launching={launching}
+            collapsed={runsCollapsed}
+            onSelect={selectRun}
+            onLaunch={launch}
+            onToggle={() => setRunsCollapsed((c) => !c)}
+          />
+          {!runsCollapsed && (
+            <ResizeHandle edge="right" panel={runsPanel} onDragStart={freezeLayout} onDragEnd={(w) => setLayoutWidths((l) => ({ runs: w, timeline: l?.timeline ?? timelinePanel.width }))} />
+          )}
+        </aside>
         <main className="relative min-w-0 flex-1 bg-zinc-50">
           {current && (
             <GraphView
               key={current.runId}
               graph={current.graph}
               selectedId={selected}
-              inspectorOpen={!!selected || overviewOpen}
+              inspectorOpen={inspectorOpen}
               aspect={aspect}
               live={live}
               highlight={highlight}
@@ -419,44 +442,59 @@ export default function Dashboard() {
             </div>
           )}
         </main>
-        {runId && (selected || overviewOpen) && (
-          <Inspector
-            runId={runId}
-            summary={current?.summary ?? null}
-            nodeId={selected}
-            checkpoints={current?.checkpoints ?? []}
-            events={current?.events ?? []}
-            onNavigate={navigate}
-            onClose={closeInspector}
-            onShowOverview={showOverview}
-            refreshKey={refreshKey}
-            sliceControls={
-              <SlicePanel
-                canTraverse={!!selected}
-                slice={slice}
-                preset={preset}
-                onPreset={changePreset}
-                onTraverse={(d) => traverse(d)}
-                onClear={() => setSlice(null)}
-                onNavigate={navigate}
-                currentRunId={runId}
-                loading={sliceLoading}
-              />
-            }
-            forkPanel={(checkpoint: CheckpointSummary) => (
-              <ForkPanel key={checkpoint.checkpoint_id} checkpoint={checkpoint} onForked={onForked} />
-            )}
-          />
-        )}
         {runId && (
-          <Timeline
-            events={current?.events ?? []}
-            checkpointEventIds={checkpointEventIds}
-            selectedId={selected}
-            highlighted={highlight?.nodes ?? null}
-            follow={live && !selected}
-            onSelect={setSelected}
-          />
+          <aside
+            style={{ width: inspectorOpen ? inspectorPanel.width : timelinePanel.width }}
+            className="relative shrink-0 border-l border-zinc-200 bg-white"
+          >
+            <ResizeHandle
+              edge="left"
+              panel={inspectorOpen ? inspectorPanel : timelinePanel}
+              onDragStart={freezeLayout}
+              onDragEnd={(w) => {
+                if (!inspectorOpen) setLayoutWidths((l) => ({ runs: l?.runs ?? runsPanel.width, timeline: w }));
+              }}
+            />
+            {/* the timeline stays mounted (scroll position kept) while the inspector covers it */}
+            <div className={inspectorOpen ? "hidden" : "h-full"}>
+              <Timeline
+                events={current?.events ?? []}
+                checkpointEventIds={checkpointEventIds}
+                selectedId={selected}
+                highlighted={highlight?.nodes ?? null}
+                follow={live && !inspectorOpen}
+                onSelect={setSelected}
+              />
+            </div>
+            {inspectorOpen && (
+              <Inspector
+                runId={runId}
+                summary={current?.summary ?? null}
+                nodeId={selected}
+                checkpoints={current?.checkpoints ?? []}
+                events={current?.events ?? []}
+                onNavigate={navigate}
+                onBack={backToTimeline}
+                refreshKey={refreshKey}
+                sliceControls={
+                  <SlicePanel
+                    canTraverse={!!selected}
+                    slice={slice}
+                    preset={preset}
+                    onPreset={changePreset}
+                    onTraverse={(d) => traverse(d)}
+                    onClear={() => setSlice(null)}
+                    onNavigate={navigate}
+                    currentRunId={runId}
+                    loading={sliceLoading}
+                  />
+                }
+                forkPanel={(checkpoint: CheckpointSummary) => (
+                  <ForkPanel key={checkpoint.checkpoint_id} checkpoint={checkpoint} onForked={onForked} />
+                )}
+              />
+            )}
+          </aside>
         )}
       </div>
     </div>
