@@ -32,6 +32,7 @@ from pathlib import Path
 from typing import Any
 
 from agentrace import AgenTrace
+from agentrace.core.launchers import register_launcher
 from agentrace.core.replay import register_adapter
 from agentrace.models import EventType
 
@@ -355,6 +356,9 @@ class QwenAgent:
         msgs = self.state["messages"]
         while self.state["step"] < self.max_steps:
             self.state["step"] += 1
+            # steering from the dashboard: delivered as user messages before the next model call
+            for text in self.trace.take_steering():
+                msgs.append({"role": "user", "content": text})
             msg = self._complete()
             msgs.append(assistant_message(msg))
             if not msg.tool_calls:
@@ -414,11 +418,27 @@ def create_workspace(target: Path) -> Path:
     return target
 
 
-def run_task(store, workspace: Path, client=None, model: str | None = None, max_steps: int = MAX_STEPS):
-    """Run the demo task once on a fresh workspace. Returns (run_id, SolveResult)."""
+def run_task(store, workspace: Path, client=None, model: str | None = None, max_steps: int = MAX_STEPS,
+             run_id: str | None = None):
+    """Run the demo task once on a fresh workspace. Returns (run_id, SolveResult | None if stopped)."""
     create_workspace(workspace)
     trace = AgenTrace(project=PROJECT, workspace=workspace, store=store)
     agent = QwenAgent(trace, client=client, model=model, max_steps=max_steps)
-    with trace.run(task=TASK, adapter=agent, adapter_name=ADAPTER_NAME) as run:
+    result = None
+    with trace.run(task=TASK, adapter=agent, adapter_name=ADAPTER_NAME, run_id=run_id) as run:
         result = agent.run()
     return run.run_id, result
+
+
+def _launch(store, run_id: str) -> None:
+    from agentrace.models import new_id
+
+    run_task(store, store.home / "qwen-demo" / new_id("ws"), run_id=run_id)
+
+
+register_launcher(
+    ADAPTER_NAME,
+    "Qwen3-4B tool-calling agent on the sales task (needs an OpenAI-compatible server, "
+    f"default mlx_lm.server at {DEFAULT_BASE_URL}).",
+    _launch,
+)

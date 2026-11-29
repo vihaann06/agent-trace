@@ -105,7 +105,10 @@ def main() -> int:
     print(f"model {args.model} @ {args.base_url}")
     run_id, result = run_task(store, workspace, client=make_client(args.base_url), model=args.model,
                               max_steps=args.max_steps)
-    print(f"agent finished: {result.status} after {result.steps} steps. {result.summary}")
+    if result is None:
+        print("agent stopped on request")
+    else:
+        print(f"agent finished: {result.status} after {result.steps} steps. {result.summary}")
     print_trace(store, run_id)
     return 0
 

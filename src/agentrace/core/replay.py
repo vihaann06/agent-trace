@@ -59,13 +59,8 @@ class ForkResult(BaseModel):
     error: str | None = None
 
 
-def fork_from_checkpoint(
-    store: Store,
-    checkpoint_id: str,
-    instruction: str | None = None,
-    *,
-    adapter_name: str | None = None,
-) -> ForkResult:
+def check_forkable(store: Store, checkpoint_id: str, adapter_name: str | None = None):
+    """Validate a fork request up front. Returns (checkpoint, parent run, adapter name, factory)."""
     checkpoint = store.db.get_checkpoint(checkpoint_id)
     if checkpoint is None:
         raise NotFoundError(f"checkpoint not found: {checkpoint_id}")
@@ -77,9 +72,21 @@ def fork_from_checkpoint(
         raise InvalidRequestError(
             f"run {parent.run_id} was recorded without an adapter_name; it cannot be resumed"
         )
-    factory = get_adapter_factory(name)
+    return checkpoint, parent, name, get_adapter_factory(name)
 
-    run_id = new_id("run")
+
+def fork_from_checkpoint(
+    store: Store,
+    checkpoint_id: str,
+    instruction: str | None = None,
+    *,
+    adapter_name: str | None = None,
+    run_id: str | None = None,
+) -> ForkResult:
+    """Fork and run the new branch to completion. ``run_id`` may be chosen by the caller
+    (to start the fork in a background thread and show it while it runs)."""
+    checkpoint, parent, name, factory = check_forkable(store, checkpoint_id, adapter_name)
+    run_id = run_id or new_id("run")
     workspace = restore_checkpoint_workspace(store, checkpoint, store.workspaces_dir / run_id)
     trace = AgenTrace(project=parent.project_id, workspace=workspace, store=store)
     adapter = factory(trace)

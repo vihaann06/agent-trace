@@ -164,3 +164,20 @@ def test_live_qwen_run_is_traced(store, tmp_path):
     assert any(e.event_type is EventType.TOOL_CALL for e in events)
     assert len(TraceQueries(store).get_run_summary(run_id).validations) == 1
     print(f"live run {run_id}: {result.status} after {result.steps} steps")
+
+
+def test_steering_message_reaches_the_model(store, tmp_path):
+    from agentrace import AgenTrace
+    from agentrace.core.controls import send_message
+
+    harness.create_workspace(tmp_path / "ws")
+    trace = AgenTrace(project=harness.PROJECT, workspace=tmp_path / "ws", store=store)
+    client = FakeOpenAI(_script(escaped=False))
+    agent = harness.QwenAgent(trace, client=client, model="fake-qwen")
+    with trace.run(task=harness.TASK, adapter=agent, adapter_name=harness.ADAPTER_NAME) as run:
+        send_message(store, run.run_id, "Write outputs under out/.")
+        agent.run()
+    assert client.requests[0][-1] == {"role": "user", "content": "Write outputs under out/."}
+    first_model = next(e for e in store.db.list_events(run.run_id) if e.event_type is EventType.MODEL_CALL)
+    assert first_model.inputs["new_messages"][-1]["content"] == "Write outputs under out/."
+    assert any(e.edge_type is EdgeType.STEERED for e in store.db.list_edges([run.run_id]))

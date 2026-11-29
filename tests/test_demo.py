@@ -66,3 +66,38 @@ def test_demo_recovery_via_fork(store):
     assert orig_validation.status is EventStatus.FAILED
     assert Path(store.db.get_run(run_id).workspace_path, "out/report.md").read_bytes() == original_report
     assert q.get_run_summary(run_id).child_run_ids == [result.run_id]
+
+
+def test_steering_a_live_demo_run_fixes_the_root_cause(store, tmp_path):
+    """A message queued while the run is in progress reaches the planner before #6 deduplicate."""
+    from agentrace import AgenTrace
+    from agentrace.core.controls import send_message
+    from agentrace.demo.sales_agent import ADAPTER_NAME, PROJECT, TASK, SalesReportAgent, create_demo_workspace
+    from agentrace.models import EdgeType
+
+    ws = create_demo_workspace(tmp_path / "ws")
+    trace = AgenTrace(project=PROJECT, workspace=ws, store=store)
+    agent = SalesReportAgent(trace)
+    with trace.run(task=TASK, adapter=agent, adapter_name=ADAPTER_NAME) as run:
+        send_message(store, run.run_id, CORRECTIVE_INSTRUCTION)
+        agent.run()
+    events = store.db.list_events(run.run_id)
+    assert events[1].event_type is EventType.USER_MESSAGE
+    assert _event(store, run.run_id, "deduplicate").inputs["key"] == "order_id"
+    (validation,) = TraceQueries(store).get_run_summary(run.run_id).validations
+    assert validation.status is EventStatus.SUCCEEDED
+    assert any(e.edge_type is EdgeType.STEERED for e in store.db.list_edges([run.run_id]))
+
+
+def test_fork_accepts_preset_run_id(store):
+    run_id = run_demo(store)
+    q = TraceQueries(store)
+    ckpt = next(c for c in q.list_checkpoints(run_id) if c.boundary_event_name == "deduplicate")
+    result = fork_from_checkpoint(store, ckpt.checkpoint_id, CORRECTIVE_INSTRUCTION, run_id="run_preset123")
+    assert result.run_id == "run_preset123" and store.db.get_run("run_preset123").parent_run_id == run_id
+
+
+def test_launchers_registered():
+    from agentrace.core.launchers import list_launchers
+
+    assert "sales-report-demo" in {l.name for l in list_launchers()}

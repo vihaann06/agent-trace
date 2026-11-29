@@ -22,12 +22,15 @@ import copy
 import csv
 import io
 import json
+import os
 import re
 import shutil
+import time
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
+from agentrace.core.launchers import register_launcher
 from agentrace.core.replay import register_adapter
 from agentrace.sdk.tracer import AgenTrace
 
@@ -102,8 +105,12 @@ def expected_total_revenue(source_csv: str) -> Decimal:
 class SalesReportAgent:
     """Implements the AgentAdapter protocol (save_state / restore_state / resume)."""
 
-    def __init__(self, trace: AgenTrace):
+    def __init__(self, trace: AgenTrace, step_delay: float | None = None):
         self.trace = trace
+        # seconds to pause before each step, so a live run can be watched and steered
+        self.step_delay = (
+            float(os.environ.get("AGENTRACE_DEMO_STEP_DELAY") or 0) if step_delay is None else step_delay
+        )
         self.state: dict[str, Any] = {
             "task": TASK,
             "step": 0,
@@ -139,6 +146,12 @@ class SalesReportAgent:
 
     def run(self) -> dict[str, Any]:
         while not self.state["finished"]:
+            if self.step_delay:
+                time.sleep(self.step_delay)
+            # steering from the dashboard joins the instructions the planner reads
+            for text in self.trace.take_steering():
+                self.state["instructions"].append(text)
+                self.state["messages"].append({"role": "user", "content": text})
             action = self.plan(self.state["step"], self.state["instructions"], self.state["messages"])
             self.state["messages"].append({"role": "assistant", "content": action})
             if action["tool"] == "finish":
@@ -299,14 +312,25 @@ def create_demo_workspace(target: Path) -> Path:
     return target
 
 
-def run_demo(store, workspace: Path | None = None) -> str:
+def run_demo(store, workspace: Path | None = None, run_id: str | None = None,
+             step_delay: float | None = None) -> str:
     """Run the faulty agent once on a fresh copy of the seed workspace. Returns run_id."""
     from agentrace.models import new_id
 
     workspace = workspace or (store.home / "demo" / new_id("ws"))
     create_demo_workspace(workspace)
     trace = AgenTrace(project=PROJECT, workspace=workspace, store=store)
-    agent = SalesReportAgent(trace)
-    with trace.run(task=TASK, adapter=agent, adapter_name=ADAPTER_NAME) as run:
+    agent = SalesReportAgent(trace, step_delay=step_delay)
+    with trace.run(task=TASK, adapter=agent, adapter_name=ADAPTER_NAME, run_id=run_id) as run:
         agent.run()
     return run.run_id
+
+
+LIVE_STEP_DELAY_S = 1.5
+
+register_launcher(
+    ADAPTER_NAME,
+    f"Scripted faulty sales-report agent (no LLM), slowed to {LIVE_STEP_DELAY_S:g}s per step so you can "
+    "watch it and steer it, e.g. \"deduplicate on order_id\" before step #6.",
+    lambda store, run_id: run_demo(store, run_id=run_id, step_delay=LIVE_STEP_DELAY_S),
+)
