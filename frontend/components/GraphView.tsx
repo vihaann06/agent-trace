@@ -321,9 +321,15 @@ function GraphInner({ graph, selectedId, inspectorOpen = false, aspect = 1.6, li
     }
     return m;
   }, [auto, moved]);
+  // React Flow measures each node once. Our node objects are rebuilt on every update (drag frame,
+  // selection, live refresh), so pass the measured size back in: a node object without it is
+  // treated as new, hidden until re-measured, and its edges are torn down and redrawn, which made
+  // the whole graph flash on every drag frame.
+  const measured = useRef<Record<string, { width: number; height: number }>>({});
   const onNodesChange = (changes: NodeChange[]) => {
     const updates: Positions = {};
     for (const c of changes) {
+      if (c.type === "dimensions" && c.dimensions) measured.current[c.id] = c.dimensions;
       const base = c.type === "position" && c.position ? auto.get(c.id) : undefined;
       if (base && c.type === "position" && c.position) updates[c.id] = { x: c.position.x - base.x, y: c.position.y - base.y };
     }
@@ -337,9 +343,10 @@ function GraphInner({ graph, selectedId, inspectorOpen = false, aspect = 1.6, li
         const dim = highlight !== null && !highlight.nodes.has(n.node_id);
         const root = highlight?.rootId === n.node_id;
         const selected = n.node_id === selectedId;
+        const base = { id: n.node_id, position: positions.get(n.node_id)!, measured: measured.current[n.node_id] };
         return n.node_type === "event"
-          ? { id: n.node_id, type: "event", position: positions.get(n.node_id)!, data: { event: n.event!, selected, dim, root } }
-          : { id: n.node_id, type: "artifact", position: positions.get(n.node_id)!, data: { artifact: n.artifact!, selected, dim, root } };
+          ? { ...base, type: "event", data: { event: n.event!, selected, dim, root } }
+          : { ...base, type: "artifact", data: { artifact: n.artifact!, selected, dim, root } };
       });
   }, [graph, positions, highlight, selectedId]);
 
@@ -404,10 +411,13 @@ function GraphInner({ graph, selectedId, inspectorOpen = false, aspect = 1.6, li
     wasOpen.current = inspectorOpen;
   }, [inspectorOpen, fitView]);
 
-  // Bring the selected node into view (keeping the zoom) only if it is off-screen.
+  // Bring the selected node into view (keeping the zoom) only if it is off-screen. Runs when the
+  // selection changes, not when nodes move (dragging must never pan the canvas).
+  const positionsRef = useRef(positions);
+  positionsRef.current = positions;
   useEffect(() => {
     if (!selectedId) return;
-    const p = positions.get(selectedId);
+    const p = positionsRef.current.get(selectedId);
     const box = containerRef.current?.getBoundingClientRect();
     if (!p || !box) return;
     const { x, y, zoom } = getViewport();
@@ -416,7 +426,7 @@ function GraphInner({ graph, selectedId, inspectorOpen = false, aspect = 1.6, li
     const margin = 40;
     const visible = sx > margin && sy > margin && sx + NODE_W * zoom < box.width - margin && sy + EVENT_H * zoom < box.height - margin;
     if (!visible) setCenter(p.x + NODE_W / 2, p.y + EVENT_H / 2, { zoom, duration: 250 });
-  }, [selectedId, positions, setCenter, getViewport]);
+  }, [selectedId, setCenter, getViewport]);
 
   return (
     <div ref={containerRef} className="h-full w-full">
