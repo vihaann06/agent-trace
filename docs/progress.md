@@ -28,6 +28,12 @@ This file lets a fresh session resume development without prior conversation his
 | 14 | Documentation (README, architecture, roadmap, evaluation plan) | 1cae2cb |
 | 15 | Server loads extra adapters from `AGENTRACE_ADAPTER_MODULES` | 9219082 |
 | 16 | Qwen tool-calling harness under `tests/qwen_harness` (real open-source model, traced) | 39914ff |
+| 17 | Dashboard: graph fits the screen (row-wrapped steps) | 9208f29 |
+| 18 | Dashboard: progressive disclosure (hidden inspector, collapsible sections, hints) | 779fe1c |
+| 19 | SDK: run controls (steering messages, stop requests) | 9940eeb |
+| 20 | Agents consume steering; server launchers; forks with preset run id | 844726c |
+| 21 | API: background launches/forks, controls endpoints, runs overview | c85bc60 |
+| 22 | Dashboard: runs panel, live graph, steer/stop bar, timeline on the right | f3e3c83 |
 
 Note: the body of commit 6503fa3 lost two backtick-quoted words (`deduplicate`, `agentrace`) to shell expansion. History was not rewritten.
 
@@ -62,6 +68,13 @@ Note: the body of commit 6503fa3 lost two backtick-quoted words (`deduplicate`, 
 - **Frontend** is Next.js 15.5 (backport line) + React 19 + Tailwind 4 + `@xyflow/react` 12, with exact pinned versions and no ESLint. The graph layout is custom: a time axis with artifacts under their producers, so no dagre dependency is needed.
 - **LLM debugger** uses the Anthropic SDK manual tool loop (`client.beta.messages.create`), model `claude-opus-5-5`, effort `high`, and server-side refusal fallbacks (`fallbacks="default"`). Structured output comes from a `submit_diagnosis` tool validated with Pydantic, because forced `tool_choice` is unavailable on this model. `anthropic` is an optional extra.
 - `fork_checkpoint` in the LLM toolbox requires `allow_fork=True` (`--allow-fork`).
+- **Live control goes through the database** (`run_controls`): it reaches agents in any process.
+  - The stop check costs one indexed query per top-level step. `RunStopped` is a BaseException.
+  - New edge `STEERED` (user message → model call it reached) and event type `user_message`.
+  - New run status `stopped`, and `ConflictError` (409) for controls sent to finished runs.
+- **Dashboard layout:** runs panel (left, polled every 2 s) | graph | inspector (opens on selection) | timeline (right).
+  - Live runs refetch on SSE updates and auto-fit until the user pans or zooms.
+  - Forks from the UI start in the background (`background: true`); the API default stays synchronous.
 - **Qwen harness** (`tests/qwen_harness`) mirrors `cs2680/assignment5/starter_code/src`: OpenAI-compatible client, `_schema` tools, `(text, is_error)` dispatcher, `assistant_message`, a step-capped loop ending on `done`.
   - The course model, Qwen3.6-35B-A3B, is about 20 GB at 4-bit, too big for a 16 GB M2. Locally it uses `mlx-community/Qwen3-4B-Instruct-2507-4bit`.
   - Model-call events record only the new messages since the last call, to avoid O(n²) trace storage.
@@ -69,6 +82,10 @@ Note: the body of commit 6503fa3 lost two backtick-quoted words (`deduplicate`, 
 - The **server imports `AGENTRACE_ADAPTER_MODULES`** (resolved from the cwd) so external adapters can serve dashboard forks.
 
 ## Known limitations and open issues
+
+- **Live control** acts only at step boundaries. A stop request or steering message waits for the current model or tool call to finish. Agents must call `trace.take_steering()` themselves; stopping needs no cooperation.
+- If an agent's process dies without closing its run, the run stays `running` forever, and its stop request is never delivered. There is no liveness heartbeat yet.
+- Dashboard-launched runs and background forks are threads in the API server. They are lost on server restart and are not limited in number.
 
 - Synchronous, single-threaded, one active run per tracer. Subagents are recorded but not checkpointed.
 - O(total bytes) workspace re-hash per tracked event. There is no shell or subprocess provenance.
@@ -82,6 +99,12 @@ Note: the body of commit 6503fa3 lost two backtick-quoted words (`deduplicate`, 
 
 ## Test results
 
-- `pytest`: **74 passed, 1 skipped**. The skipped test is the opt-in live Qwen test (`QWEN_LIVE=1`), which passed against a local `mlx_lm.server` (Qwen3-4B, done in 10 steps). Before the harness was added: 68 passed (models, database, blobs, workspace, tracer, queries, replay, demo, API, debugger, end-to-end).
+- `pytest`: **86 passed, 1 skipped**. That includes background launch, steer and stop over the API, and steering the demo agent so it passes validation. Before live control: 74 passed.
+- Browser check (headless Chrome):
+  1. launched the demo from **+ New run** and watched it build;
+  2. sent "deduplicate on order_id…" before step #6, and the run passed validation;
+  3. launched again and stopped it midway, and it showed `stopped`;
+  4. launched the Qwen harness and steered it. The message was delivered as YOU #7; the model still did arithmetic in its head and failed validation.
+- Earlier: The skipped test is the opt-in live Qwen test (`QWEN_LIVE=1`), which passed against a local `mlx_lm.server` (Qwen3-4B, done in 10 steps). Before the harness was added: 68 passed (models, database, blobs, workspace, tracer, queries, replay, demo, API, debugger, end-to-end).
 - `cd frontend && npm run build`: compiled successfully (static `/` route, ~110 kB first load).
 - Manual browser check (headless Chrome via puppeteer-core in a scratch directory): Run demo → inspect failed validation → upstream slice → select `deduplicate` → fork with corrective instruction → branch shows *validation passed*.

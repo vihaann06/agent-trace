@@ -54,7 +54,7 @@ The demo agent is **deterministic and scripted, not an LLM**. Its planner dedupl
 
 **In the dashboard**
 
-1. Click **Run demo agent**, or run `agentrace demo run` in a shell.
+1. Run `agentrace demo run` in a shell, or use **+ New run → sales-report-demo** in the runs panel on the left. The launched version is slowed to 1.5 s per step so you can watch it, and see the live section below.
 2. The whole run fits on screen, and the inspector stays hidden until you click something. Click **validation failed →** in the top bar, or the hint at the bottom of the graph, to open the failed `validate_report` check.
 3. Under **Trace dependencies**, click **↑ What led here**. The artifact slice `report.md ← write_report ← analysis.json ← compute_metrics ← deduped.csv ← deduplicate ← cleaned.csv ← clean_dataset ← sales.csv` is highlighted in the graph and the timeline. `summarize_catalog` is dimmed.
 4. Click `#6 deduplicate` in the slice list. Expand **Inputs** to see `key: customer_id`, **Outputs** to see `rows_in 15 → rows_out 8`, and **File changes** to see the dropped rows. Sections start collapsed with a one-line preview.
@@ -85,6 +85,21 @@ agentrace diagnose <run_id> --mode llm --allow-fork    # also authorizes fork_ch
 ```
 
 The LLM debugger requests server-side refusal fallbacks (`fallbacks="default"`). Diagnoses are hypotheses with cited evidence, not verified causal conclusions.
+
+## Live runs: watch, steer, stop
+
+![Live run: steering message delivered before the deduplicate step](docs/img/dashboard-live-steer.png)
+
+The **runs panel** on the left lists every run, grouped by project, with forks nested under their parent. Runs in progress are pinned under **Live now**. It refreshes every 2 s, so a run started anywhere appears, including an agent script in another terminal. **+ New run** starts one of the server's registered agents.
+
+While a run is live:
+
+- **The graph builds as events arrive.** New nodes fade in, and the view keeps the whole run in frame until you pan or zoom yourself. Click **Follow live** to resume. The timeline on the right follows the newest event.
+- **Steer.** Type into the live bar. The message is queued and delivered to the agent **before its next model call**. It then appears as an indigo **YOU** node above that model call, linked by a `STEERED` edge.
+  - Try it on the demo: launch it and send *"deduplicate on order_id, not customer_id"* before step #6. The run then passes validation without a fork.
+- **Stop.** The agent stops at its next traced step, after the current call finishes. The run ends as `stopped`, with every checkpoint kept, so you can still fork from it.
+
+Forking from a checkpoint in the dashboard also runs the new branch live.
 
 ## Real model: Qwen tool-calling harness
 
@@ -124,6 +139,14 @@ with trace.run(task="Generate a report", adapter=agent, adapter_name="my-agent")
 - Writes are observed by diffing the workspace around each tool call. Reads are recorded only when declared.
 - To make runs forkable, implement `AgentAdapter` (`save_state`, `restore_state`, `resume(instruction)`). Then register a factory with `agentrace.core.replay.register_adapter(name, factory)` in the process that performs forks. The API server registers the demo adapter, and it also imports any modules listed in `AGENTRACE_ADAPTER_MODULES`.
 - For anything a decorator doesn't fit, use direct instrumentation: `with trace.event(EventType.TOOL_CALL, "name", inputs) as ev: ...`.
+- **Steering and stopping from the dashboard.** Before each model call, add queued messages to your agent's context:
+
+  ```python
+  for text in trace.take_steering():
+      messages.append({"role": "user", "content": text})
+  ```
+
+  Stop requests need no code: the next traced step raises `RunStopped`, which `trace.run` absorbs. It's a `BaseException`, so `except Exception` won't swallow it. To start your agent from the dashboard, register a launcher with `agentrace.core.launchers.register_launcher(name, description, fn(store, run_id))` in a module listed in `AGENTRACE_ADAPTER_MODULES`.
 
 ## Tests and build
 
@@ -166,5 +189,8 @@ docs/                  architecture, roadmap, progress log
 - Only adapter-managed agent state and regular workspace files are restored. Empty directories are not versioned. External side effects (APIs, databases, processes) are not. Symlinks are skipped.
 - A fork resumes the whole remaining plan. It does not do selective recovery that preserves independent downstream work (MVP 4).
 - The demo's planner and the scripted debugger are deterministic stand-ins. Only `--mode llm` exercises a real model.
-- Live updates poll SQLite every 0.5 s through SSE. Forks run synchronously inside the HTTP request.
+- Live updates poll SQLite every 0.5 s through SSE, and the runs panel polls every 2 s.
+- Steering and stop take effect only at the agent's next step boundary. A long model call finishes first.
+- If an agent's process dies without closing its run, the run stays `running`. Stop requests to it are queued but never delivered.
+- Runs launched from the dashboard, and dashboard forks, run in background threads inside the API server. They don't survive a server restart.
 - There is no authentication. The server binds to localhost and is meant for local development only.

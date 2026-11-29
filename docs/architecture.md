@@ -92,9 +92,18 @@ A slice is evidence of possible data flow, not proof of causation. Diagnoses bui
 
 The original run, workspace, versions and blobs are never modified. Arbitrary process memory and external side effects are not restored.
 
+## Live runs and control
+
+Controls flow the opposite way from traces: dashboard → API → `run_controls` table → the agent's own process.
+
+- **Steering.** `POST /runs/{id}/messages` queues a `message` control. `trace.take_steering()`, called by the agent before a model call, delivers pending messages. Each one is recorded as a `user_message` event, marked delivered (`delivered_event_id`), and linked to the next model call with a `STEERED` edge (evidence `steering`). The agent must add the text to its context, and both bundled agents do.
+- **Stop.** `POST /runs/{id}/stop` queues a `stop` control. Before every top-level model, tool or validation step, the tracer checks for one. If it finds one, it marks the stop delivered and raises `RunStopped`, a `BaseException` so that agent code catching `Exception` doesn't swallow it. `trace.run` absorbs it, records `AGENT_END` and sets the run to `stopped`.
+- **Where agents run.** Because controls go through SQLite, the same mechanism reaches an agent in another process (an SDK-instrumented script) or one the server started. `POST /launchers/{name}/runs` and background forks (`background: true`) run the agent in a thread. The request returns once the run row exists, so the dashboard can open it immediately.
+- **Discovery.** `GET /runs/overview` lists every run with its event count, validation outcome and queued controls, using one aggregate query. The runs panel polls it every 2 s.
+
 ## Live updates
 
-`GET /runs/{id}/stream` is SSE. Because the SDK writes from another process, the server polls SQLite every 0.5 s and emits `update` when the event count, the last event status or the run status changes, and `done` when the run finishes. The dashboard subscribes only while a run is `running` and refetches on each update.
+`GET /runs/{id}/stream` is SSE. Because the SDK writes from another process, the server polls SQLite every 0.5 s and emits `update` when the event count, the last event status, the run status or the number of queued controls changes, and `done` when the run finishes. The dashboard subscribes only while a run is `running` and refetches on each update.
 
 ## Performance notes
 
