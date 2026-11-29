@@ -55,13 +55,15 @@ The demo agent is **deterministic and scripted, not an LLM**. Its planner dedupl
 **In the dashboard**
 
 1. Click **Run demo agent**, or run `agentrace demo run` in a shell.
-2. The top bar shows *validation failed*. In the inspector, click the red `validate_report` card.
-3. Under **Dependencies**, click **↑ Upstream**. The artifact slice `report.md ← write_report ← analysis.json ← compute_metrics ← deduped.csv ← deduplicate ← cleaned.csv ← clean_dataset ← sales.csv` is highlighted in the graph and the timeline. `summarize_catalog` is dimmed.
-4. Click `#6 deduplicate` in the slice list. Its inputs show `key: customer_id`, its outputs show `rows_in 15 → rows_out 8`, and **File changes** shows the dropped rows.
-5. In **Checkpoint** (⚑, captured immediately *before* #6), click **Restore & fork from here…**. Enter, for example, *"Deduplicate on order_id, not customer_id: customers can place multiple orders."* Then click **Fork & resume**.
+2. The whole run fits on screen, and the inspector stays hidden until you click something. Click **validation failed →** in the top bar, or the hint at the bottom of the graph, to open the failed `validate_report` check.
+3. Under **Trace dependencies**, click **↑ What led here**. The artifact slice `report.md ← write_report ← analysis.json ← compute_metrics ← deduped.csv ← deduplicate ← cleaned.csv ← clean_dataset ← sales.csv` is highlighted in the graph and the timeline. `summarize_catalog` is dimmed.
+4. Click `#6 deduplicate` in the slice list. Expand **Inputs** to see `key: customer_id`, **Outputs** to see `rows_in 15 → rows_out 8`, and **File changes** to see the dropped rows. Sections start collapsed with a one-line preview.
+5. Under **Fix from here** (the checkpoint captured immediately *before* #6), click **Restore & fork from here…**. Enter, for example, *"Deduplicate on order_id, not customer_id: customers can place multiple orders."* Then click **Fork & resume**.
 6. The dashboard switches to the new branch, which shows *validation passed* ($2191.19). It re-ran only `deduplicate` onwards, and the earlier `cleaned.csv` was restored, not recomputed. The branch indicator links back to the original run, which still fails and is unchanged.
 
 ![Forked branch passing validation](docs/img/dashboard-forked.png)
+
+The run's task, validations, final files and checkpoints are under **Run info**. **View** toggles model calls and context/sequential edges, and **Legend** explains the colours. Press **Esc** or **×** to close the inspector and zoom back out to the whole run.
 
 **Headless (CLI)**
 
