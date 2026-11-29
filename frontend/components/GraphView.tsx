@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, useEffect, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import {
   Background,
   Controls,
@@ -19,11 +19,14 @@ import "@xyflow/react/dist/style.css";
 import type { ArtifactVersion, EdgeType, RunGraph, TraceEvent } from "@/lib/types";
 import { StatusDot, TypePill } from "./ui";
 
-const COL = 210;
-const NODE_W = 150;
-const ART_ROW_Y = 150;
-const ART_ROW_GAP = 62;
-const MODEL_ROW_Y = -105;
+// --- layout constants (px) ------------------------------------------------------------------
+const NODE_W = 144;
+const COL = 184; // column pitch
+const EVENT_H = 50;
+const MODEL_PITCH = 60; // vertical distance between stacked model calls / model and its tool
+const ART_OFFSET = 86; // event top -> first artifact top
+const ART_PITCH = 52;
+const ROW_GAP = 60;
 
 export const EDGE_STYLE: Record<EdgeType, { color: string; dash?: string; width: number; label: string }> = {
   READ_FROM: { color: "#0284c7", width: 1.6, label: "read from" },
@@ -47,28 +50,30 @@ function ringClass(selected: boolean, root: boolean) {
   return "";
 }
 
+const handle = "!h-1.5 !w-1.5 !min-h-0 !min-w-0 !border-0 !opacity-0";
+
 const EventNode = memo(function EventNode({ data }: NodeProps<RFNode<EventData>>) {
   const e = data.event;
   const failed = e.status === "failed";
-  const border =
-    failed
-      ? "border-red-400 bg-red-50"
-      : e.event_type === "model_call"
-        ? "border-violet-300 bg-white"
-        : e.event_type === "validation"
-          ? "border-emerald-400 bg-emerald-50"
-          : e.event_type === "tool_call"
-            ? "border-sky-300 bg-white"
-            : "border-zinc-300 bg-zinc-50";
+  const border = failed
+    ? "border-red-400 bg-red-50"
+    : e.event_type === "model_call"
+      ? "border-violet-200 bg-white"
+      : e.event_type === "validation"
+        ? "border-emerald-400 bg-emerald-50"
+        : e.event_type === "tool_call"
+          ? "border-sky-300 bg-white"
+          : "border-zinc-300 bg-zinc-50";
   return (
     <div
       style={{ width: NODE_W }}
-      className={`rounded-md border px-2 py-1.5 shadow-sm transition-opacity ${border} ${ringClass(data.selected, data.root)} ${data.dim ? "opacity-25" : ""}`}
+      className={`cursor-pointer rounded-md border px-2 py-1.5 shadow-sm transition-opacity hover:shadow ${border} ${ringClass(data.selected, data.root)} ${data.dim ? "opacity-20" : ""}`}
     >
-      <Handle type="target" position={Position.Left} id="l" className="!h-1.5 !w-1.5 !bg-zinc-400" />
-      <Handle type="source" position={Position.Right} id="r" className="!h-1.5 !w-1.5 !bg-zinc-400" />
-      <Handle type="source" position={Position.Bottom} id="b" style={{ left: "35%" }} className="!h-1.5 !w-1.5 !bg-amber-500" />
-      <Handle type="target" position={Position.Bottom} id="bt" style={{ left: "70%" }} className="!h-1.5 !w-1.5 !bg-sky-500" />
+      <Handle type="target" position={Position.Left} id="l" className={handle} />
+      <Handle type="source" position={Position.Right} id="r" className={handle} />
+      <Handle type="target" position={Position.Top} id="t" style={{ left: "35%" }} className={handle} />
+      <Handle type="source" position={Position.Bottom} id="b" style={{ left: "35%" }} className={handle} />
+      <Handle type="target" position={Position.Bottom} id="bt" style={{ left: "70%" }} className={handle} />
       <div className="flex items-center gap-1.5">
         <TypePill type={e.event_type} />
         <span className="font-mono text-[10px] text-zinc-400">#{e.sequence_number}</span>
@@ -90,10 +95,10 @@ const ArtifactNode = memo(function ArtifactNode({ data }: NodeProps<RFNode<Artif
   return (
     <div
       style={{ width: NODE_W }}
-      className={`rounded-md border border-amber-300 bg-amber-50/70 px-2 py-1 shadow-sm transition-opacity ${ringClass(data.selected, data.root)} ${data.dim ? "opacity-25" : ""}`}
+      className={`cursor-pointer rounded-md border border-amber-300 bg-amber-50/70 px-2 py-1 shadow-sm transition-opacity hover:shadow ${ringClass(data.selected, data.root)} ${data.dim ? "opacity-20" : ""}`}
     >
-      <Handle type="target" position={Position.Top} id="t" className="!h-1.5 !w-1.5 !bg-amber-500" />
-      <Handle type="source" position={Position.Right} id="r" className="!h-1.5 !w-1.5 !bg-sky-500" />
+      <Handle type="target" position={Position.Top} id="t" style={{ left: "35%" }} className={handle} />
+      <Handle type="source" position={Position.Right} id="r" className={handle} />
       <div className={`truncate font-mono text-[11.5px] font-semibold text-zinc-800 ${deleted ? "line-through" : ""}`}>
         ▤ {file}
       </div>
@@ -117,55 +122,167 @@ export interface Highlight {
 interface Props {
   graph: RunGraph;
   selectedId: string | null;
+  inspectorOpen?: boolean;
   highlight: Highlight | null;
   onSelect: (id: string) => void;
 }
 
-function layout(graph: RunGraph, showModel: boolean) {
+// --- layout ---------------------------------------------------------------------------------
+//
+// The run is cut into "steps": each non-model event (tool call, validation, agent start/end) with
+// the model call(s) that led to it stacked above and the file versions it wrote stacked below.
+// Steps flow left to right and wrap into rows like text; the number of steps per row is chosen so
+// the whole run's bounding box matches the screen's aspect ratio.
+
+interface Step {
+  models: TraceEvent[];
+  anchor: TraceEvent | null;
+  artifacts: ArtifactVersion[];
+}
+
+function buildSteps(graph: RunGraph, showModel: boolean): Step[] {
   const events = graph.nodes
     .filter((n) => n.node_type === "event" && n.event)
     .map((n) => n.event!)
-    .filter((e) => showModel || e.event_type !== "model_call")
     .sort((a, b) => a.sequence_number - b.sequence_number);
-  const pos = new Map<string, { x: number; y: number }>();
-
-  // Columns for non-model events; model calls sit above, between neighbours.
-  let col = 1;
-  const pendingModels: TraceEvent[] = [];
+  const steps: Step[] = [];
+  const stepOf = new Map<string, Step>();
+  let pending: TraceEvent[] = [];
   for (const e of events) {
     if (e.event_type === "model_call") {
-      pendingModels.push(e);
+      pending.push(e);
       continue;
     }
-    const x = col * COL;
-    pendingModels.forEach((m, i) => pos.set(m.event_id, { x: x - COL / 2 - i * 20, y: MODEL_ROW_Y - i * 20 }));
-    pendingModels.length = 0;
-    pos.set(e.event_id, { x, y: 0 });
-    col += 1;
+    const step: Step = { models: showModel ? pending : [], anchor: e, artifacts: [] };
+    pending.forEach((m) => stepOf.set(m.event_id, step));
+    stepOf.set(e.event_id, step);
+    steps.push(step);
+    pending = [];
   }
-  pendingModels.forEach((m, i) => pos.set(m.event_id, { x: col * COL - COL / 2, y: MODEL_ROW_Y - i * 20 }));
+  if (pending.length && showModel) {
+    const step: Step = { models: pending, anchor: null, artifacts: [] };
+    pending.forEach((m) => stepOf.set(m.event_id, step));
+    steps.push(step);
+  }
 
-  // Artifacts under their producer; unproduced (baseline/restored/unattributed) in column 0.
-  const stack = new Map<string, number>();
-  for (const n of graph.nodes) {
-    if (n.node_type !== "artifact" || !n.artifact) continue;
-    const producer = n.artifact.produced_by_event_id;
-    const anchor = producer && pos.get(producer);
-    const key = anchor ? producer! : "__unproduced__";
-    const k = stack.get(key) ?? 0;
-    stack.set(key, k + 1);
-    pos.set(n.node_id, { x: anchor ? anchor.x : 0, y: ART_ROW_Y + k * ART_ROW_GAP });
+  const artifacts = graph.nodes
+    .filter((n) => n.node_type === "artifact" && n.artifact)
+    .map((n) => n.artifact!);
+  for (const a of artifacts) {
+    let step = a.produced_by_event_id ? stepOf.get(a.produced_by_event_id) : undefined;
+    if (!step) {
+      // baseline/restored files sit under the run's start; unattributed changes under the first
+      // step that began after they were observed
+      const preexisting = a.change_type === "baseline" || a.change_type === "restored";
+      step = preexisting
+        ? steps[0]
+        : steps.find((s) => s.anchor && s.anchor.started_at >= a.created_at) ?? steps.at(-1);
+    }
+    step?.artifacts.push(a);
   }
-  return pos;
+  return steps;
 }
 
-function GraphInner({ graph, selectedId, highlight, onSelect }: Props) {
-  const [showModel, setShowModel] = useState(true);
-  const [showContext, setShowContext] = useState(true);
-  const [showSequential, setShowSequential] = useState(false);
-  const { setCenter, getZoom } = useReactFlow();
+function rowHeight(row: Step[]): { modelBlock: number; height: number } {
+  const maxModels = Math.max(0, ...row.map((s) => s.models.length));
+  const maxArts = Math.max(0, ...row.map((s) => s.artifacts.length));
+  const modelBlock = maxModels * MODEL_PITCH;
+  const artBlock = maxArts ? ART_OFFSET - EVENT_H + maxArts * ART_PITCH : 0;
+  return { modelBlock, height: modelBlock + EVENT_H + artBlock + ROW_GAP };
+}
 
-  const positions = useMemo(() => layout(graph, showModel), [graph, showModel]);
+function chooseColumns(steps: Step[], targetAspect: number): number {
+  const n = steps.length;
+  if (n <= 3) return Math.max(n, 1);
+  let best = n;
+  let bestScore = Infinity;
+  for (let k = 3; k <= n; k++) {
+    let height = 0;
+    for (let i = 0; i < n; i += k) height += rowHeight(steps.slice(i, i + k)).height;
+    const width = Math.min(k, n) * COL;
+    const score = Math.abs(Math.log(width / height / targetAspect));
+    if (score < bestScore - 1e-6) {
+      best = k;
+      bestScore = score;
+    }
+  }
+  return best;
+}
+
+function layout(graph: RunGraph, showModel: boolean, targetAspect: number) {
+  const steps = buildSteps(graph, showModel);
+  const columns = chooseColumns(steps, targetAspect);
+  const pos = new Map<string, { x: number; y: number }>();
+  let top = 0;
+  for (let i = 0; i < steps.length; i += columns) {
+    const row = steps.slice(i, i + columns);
+    const { modelBlock, height } = rowHeight(row);
+    const eventY = top + modelBlock;
+    row.forEach((step, c) => {
+      const x = c * COL;
+      step.models.forEach((m, j) => pos.set(m.event_id, { x, y: eventY - (step.models.length - j) * MODEL_PITCH }));
+      if (step.anchor) pos.set(step.anchor.event_id, { x, y: eventY });
+      step.artifacts.forEach((a, j) =>
+        pos.set(a.artifact_version_id, { x, y: eventY + ART_OFFSET + j * ART_PITCH }),
+      );
+    });
+    top += height;
+  }
+  return { pos, columns };
+}
+
+/** Width/height of the graph area when the inspector is closed (stable while it opens/closes). */
+function useGraphAspect(): number {
+  const [aspect, setAspect] = useState(1.6);
+  useEffect(() => {
+    const update = () => setAspect(Math.max(0.8, (window.innerWidth - 256) / Math.max(300, window.innerHeight - 44)));
+    update();
+    window.addEventListener("resize", update);
+    return () => window.removeEventListener("resize", update);
+  }, []);
+  return aspect;
+}
+
+function Popover({
+  label,
+  children,
+  position,
+}: {
+  label: string;
+  children: React.ReactNode;
+  position: "top-right" | "bottom-right";
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <Panel position={position} className="flex flex-col items-end gap-1">
+      {position === "bottom-right" && open && (
+        <div className="rounded-md border border-zinc-200 bg-white/95 px-2.5 py-2 text-[11.5px] shadow-sm">{children}</div>
+      )}
+      <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        className={`rounded-md border px-2 py-1 text-[11.5px] shadow-sm ${open ? "border-zinc-400 bg-zinc-100 text-zinc-900" : "border-zinc-200 bg-white/95 text-zinc-600 hover:text-zinc-900"}`}
+      >
+        {label}
+      </button>
+      {position === "top-right" && open && (
+        <div className="rounded-md border border-zinc-200 bg-white/95 px-2.5 py-2 text-[11.5px] shadow-sm">{children}</div>
+      )}
+    </Panel>
+  );
+}
+
+function GraphInner({ graph, selectedId, inspectorOpen = false, highlight, onSelect }: Props) {
+  const [showModel, setShowModel] = useState(true);
+  // Loop-convention edges (model -> tool -> next model) are inferred, not observed, and wrap
+  // across rows; the stacking already shows which model call led to which tool, so they are opt-in.
+  const [showContext, setShowContext] = useState(false);
+  const [showSequential, setShowSequential] = useState(false);
+  const { setCenter, getViewport, fitView } = useReactFlow();
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const aspect = useGraphAspect();
+
+  const { pos: positions, columns } = useMemo(() => layout(graph, showModel, aspect), [graph, showModel, aspect]);
 
   const nodes: RFNode[] = useMemo(() => {
     return graph.nodes
@@ -189,12 +306,16 @@ function GraphInner({ graph, selectedId, highlight, onSelect }: Props) {
         const style = EDGE_STYLE[e.edge_type];
         const inSlice = highlight?.edges.has(e.edge_id) ?? false;
         const dim = highlight !== null && !inSlice;
+        const src = positions.get(e.source_node_id)!;
+        const dst = positions.get(e.target_node_id)!;
         const handles =
           e.edge_type === "WROTE"
             ? { sourceHandle: "b", targetHandle: "t" }
             : e.edge_type === "READ_FROM"
-              ? { sourceHandle: "r", targetHandle: "bt" }
-              : { sourceHandle: "r", targetHandle: "l" };
+              ? { sourceHandle: "r", targetHandle: src.y < dst.y - 20 ? "t" : "bt" }
+              : e.edge_type === "INVOKED" && Math.abs(src.x - dst.x) < 1
+                ? { sourceHandle: "b", targetHandle: "t" }
+                : { sourceHandle: "r", targetHandle: "l" };
         return {
           id: e.edge_id,
           source: e.source_node_id,
@@ -209,64 +330,93 @@ function GraphInner({ graph, selectedId, highlight, onSelect }: Props) {
             stroke: style.color,
             strokeWidth: inSlice ? style.width + 1.2 : style.width,
             strokeDasharray: style.dash,
-            opacity: dim ? 0.12 : 1,
+            opacity: dim ? 0.1 : 1,
           },
         } satisfies RFEdge;
       });
   }, [graph, positions, highlight, showContext, showSequential]);
 
+  // When the inspector closes, zoom back out to the whole run (after the canvas has resized).
+  const wasOpen = useRef(inspectorOpen);
+  useEffect(() => {
+    if (wasOpen.current && !inspectorOpen) {
+      const t = window.setTimeout(() => fitView({ padding: 0.06, duration: 300 }), 60);
+      wasOpen.current = inspectorOpen;
+      return () => window.clearTimeout(t);
+    }
+    wasOpen.current = inspectorOpen;
+  }, [inspectorOpen, fitView]);
+
+  // Bring the selected node into view (keeping the zoom) only if it is off-screen.
   useEffect(() => {
     if (!selectedId) return;
     const p = positions.get(selectedId);
-    if (p) setCenter(p.x + NODE_W / 2, p.y + 25, { zoom: Math.max(getZoom(), 0.7), duration: 250 });
-  }, [selectedId, positions, setCenter, getZoom]);
+    const box = containerRef.current?.getBoundingClientRect();
+    if (!p || !box) return;
+    const { x, y, zoom } = getViewport();
+    const sx = p.x * zoom + x;
+    const sy = p.y * zoom + y;
+    const margin = 40;
+    const visible = sx > margin && sy > margin && sx + NODE_W * zoom < box.width - margin && sy + EVENT_H * zoom < box.height - margin;
+    if (!visible) setCenter(p.x + NODE_W / 2, p.y + EVENT_H / 2, { zoom, duration: 250 });
+  }, [selectedId, positions, setCenter, getViewport]);
 
   return (
-    <ReactFlow
-      nodes={nodes}
-      edges={edges}
-      nodeTypes={nodeTypes}
-      onNodeClick={(_, n) => onSelect(n.id)}
-      nodesDraggable={false}
-      nodesConnectable={false}
-      fitView
-      fitViewOptions={{ padding: 0.15 }}
-      minZoom={0.15}
-      proOptions={{ hideAttribution: true }}
-    >
-      <Background gap={18} size={1} color="#e4e4e7" />
-      <Controls showInteractive={false} position="bottom-left" />
-      <Panel position="top-right" className="rounded border border-zinc-200 bg-white/95 px-2 py-1.5 text-[11.5px] shadow-sm">
-        <label className="flex items-center gap-1.5">
-          <input type="checkbox" checked={showModel} onChange={(e) => setShowModel(e.target.checked)} /> model calls
-        </label>
-        <label className="flex items-center gap-1.5">
-          <input type="checkbox" checked={showContext} onChange={(e) => setShowContext(e.target.checked)} /> context edges
-        </label>
-        <label className="flex items-center gap-1.5">
-          <input type="checkbox" checked={showSequential} onChange={(e) => setShowSequential(e.target.checked)} /> sequential
-          edges
-        </label>
-      </Panel>
-      <Panel position="bottom-right" className="rounded border border-zinc-200 bg-white/95 px-2 py-1.5 text-[10.5px] shadow-sm">
-        {(["READ_FROM", "WROTE", "INVOKED", "TOOL_RESULT", "SEQUENTIAL"] as EdgeType[]).map((t) => (
-          <div key={t} className="flex items-center gap-1.5">
-            <svg width="22" height="6">
-              <line
-                x1="0"
-                y1="3"
-                x2="22"
-                y2="3"
-                stroke={EDGE_STYLE[t].color}
-                strokeWidth={2}
-                strokeDasharray={EDGE_STYLE[t].dash}
-              />
-            </svg>
-            <span className="font-mono">{t}</span>
+    <div ref={containerRef} className="h-full w-full">
+      <ReactFlow
+        key={`${columns}-${showModel}`}
+        nodes={nodes}
+        edges={edges}
+        nodeTypes={nodeTypes}
+        onNodeClick={(_, n) => onSelect(n.id)}
+        nodesDraggable={false}
+        nodesConnectable={false}
+        fitView
+        fitViewOptions={{ padding: 0.06 }}
+        minZoom={0.15}
+        proOptions={{ hideAttribution: true }}
+      >
+        <Background gap={18} size={1} color="#e4e4e7" />
+        <Controls showInteractive={false} position="bottom-left" />
+        <Popover label="View" position="top-right">
+          <label className="flex items-center gap-1.5">
+            <input type="checkbox" checked={showModel} onChange={(e) => setShowModel(e.target.checked)} /> model calls
+          </label>
+          <label className="flex items-center gap-1.5">
+            <input type="checkbox" checked={showContext} onChange={(e) => setShowContext(e.target.checked)} /> context
+            edges
+          </label>
+          <label className="flex items-center gap-1.5">
+            <input type="checkbox" checked={showSequential} onChange={(e) => setShowSequential(e.target.checked)} />{" "}
+            sequential edges
+          </label>
+        </Popover>
+        <Popover label="Legend" position="bottom-right">
+          <div className="mb-1.5 space-y-0.5">
+            <div className="flex items-center gap-1.5">
+              <span className="h-2.5 w-4 rounded-sm border border-violet-300 bg-white" /> model call
+            </div>
+            <div className="flex items-center gap-1.5">
+              <span className="h-2.5 w-4 rounded-sm border border-sky-300 bg-white" /> tool call
+            </div>
+            <div className="flex items-center gap-1.5">
+              <span className="h-2.5 w-4 rounded-sm border border-emerald-400 bg-emerald-50" /> validation
+            </div>
+            <div className="flex items-center gap-1.5">
+              <span className="h-2.5 w-4 rounded-sm border border-amber-300 bg-amber-50" /> file version
+            </div>
           </div>
-        ))}
-      </Panel>
-    </ReactFlow>
+          {(["READ_FROM", "WROTE", "INVOKED", "TOOL_RESULT", "SEQUENTIAL"] as EdgeType[]).map((t) => (
+            <div key={t} className="flex items-center gap-1.5">
+              <svg width="22" height="6">
+                <line x1="0" y1="3" x2="22" y2="3" stroke={EDGE_STYLE[t].color} strokeWidth={2} strokeDasharray={EDGE_STYLE[t].dash} />
+              </svg>
+              <span>{EDGE_STYLE[t].label}</span>
+            </div>
+          ))}
+        </Popover>
+      </ReactFlow>
+    </div>
   );
 }
 
