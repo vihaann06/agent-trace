@@ -27,3 +27,18 @@ pre.code {
   white-space: pre-wrap;
   word-break: break-word;
 }
+
+/* new graph nodes fade in while a live run builds */
+@keyframes node-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.node-in {
+  animation: node-in 420ms ease-out;
+}

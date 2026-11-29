@@ -126,7 +126,9 @@ function EventInspector({
       <div className="border-b border-zinc-100 px-4 pb-3 pt-1">
         <div className="flex items-center gap-2">
           <TypePill type={e.event_type} />
-          <span className="min-w-0 truncate text-[15px] font-semibold">{e.name}</span>
+          <span className="min-w-0 truncate text-[15px] font-semibold">
+            {e.event_type === "user_message" ? "Your message" : e.name}
+          </span>
           <span className="ml-auto shrink-0">
             <StatusBadge status={e.status} />
           </span>
@@ -136,6 +138,15 @@ function EventInspector({
           {files && <> · {files}</>}
         </div>
       </div>
+
+      {e.event_type === "user_message" && (
+        <Section title="Message">
+          <div className="rounded border border-indigo-200 bg-indigo-50 p-2 text-[12.5px] text-indigo-900">
+            {String((e.inputs as { text?: string } | null)?.text ?? "")}
+          </div>
+          <div className="mt-1 text-[11px] text-zinc-500">Sent while the run was live; delivered to the agent before its next model call.</div>
+        </Section>
+      )}
 
       {e.error && (
         <Section title="Error">

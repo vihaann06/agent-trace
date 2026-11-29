@@ -33,12 +33,15 @@ export const EDGE_STYLE: Record<EdgeType, { color: string; dash?: string; width:
   WROTE: { color: "#d97706", width: 1.6, label: "wrote" },
   INVOKED: { color: "#8b5cf6", dash: "4 3", width: 1.1, label: "invoked" },
   TOOL_RESULT: { color: "#a78bfa", dash: "4 3", width: 1.1, label: "tool result" },
+  STEERED: { color: "#4f46e5", width: 1.6, label: "steered" },
   SPAWNED: { color: "#4f46e5", width: 1.3, label: "spawned" },
   RETURNED: { color: "#4f46e5", dash: "2 2", width: 1.3, label: "returned" },
   RESTORED_FROM: { color: "#0d9488", width: 1.3, label: "restored from" },
   SEQUENTIAL: { color: "#d4d4d8", dash: "3 4", width: 1, label: "next" },
 };
 
+// Loop-convention edges toggled under View. STEERED (your message -> the model call it reached)
+// is always shown: it was delivered explicitly.
 const CONTEXT: EdgeType[] = ["INVOKED", "TOOL_RESULT", "SPAWNED", "RETURNED"];
 
 type EventData = { event: TraceEvent; selected: boolean; dim: boolean; root: boolean };
@@ -59,6 +62,8 @@ const EventNode = memo(function EventNode({ data }: NodeProps<RFNode<EventData>>
     ? "border-red-400 bg-red-50"
     : e.event_type === "model_call"
       ? "border-violet-200 bg-white"
+      : e.event_type === "user_message"
+        ? "border-indigo-300 bg-indigo-50"
       : e.event_type === "validation"
         ? "border-emerald-400 bg-emerald-50"
         : e.event_type === "tool_call"
@@ -67,7 +72,7 @@ const EventNode = memo(function EventNode({ data }: NodeProps<RFNode<EventData>>
   return (
     <div
       style={{ width: NODE_W }}
-      className={`cursor-pointer rounded-md border px-2 py-1.5 shadow-sm transition-opacity hover:shadow ${border} ${ringClass(data.selected, data.root)} ${data.dim ? "opacity-20" : ""}`}
+      className={`node-in cursor-pointer rounded-md border px-2 py-1.5 shadow-sm transition-opacity hover:shadow ${border} ${ringClass(data.selected, data.root)} ${data.dim ? "opacity-20" : ""}`}
     >
       <Handle type="target" position={Position.Left} id="l" className={handle} />
       <Handle type="source" position={Position.Right} id="r" className={handle} />
@@ -81,7 +86,9 @@ const EventNode = memo(function EventNode({ data }: NodeProps<RFNode<EventData>>
           <StatusDot status={e.status} />
         </span>
       </div>
-      <div className={`mt-0.5 truncate text-[12px] font-medium ${failed ? "text-red-700" : "text-zinc-800"}`}>{e.name}</div>
+      <div className={`mt-0.5 truncate text-[12px] font-medium ${failed ? "text-red-700" : "text-zinc-800"}`}>
+        {e.event_type === "user_message" ? String((e.inputs as { text?: string } | null)?.text ?? "message") : e.name}
+      </div>
     </div>
   );
 });
@@ -95,7 +102,7 @@ const ArtifactNode = memo(function ArtifactNode({ data }: NodeProps<RFNode<Artif
   return (
     <div
       style={{ width: NODE_W }}
-      className={`cursor-pointer rounded-md border border-amber-300 bg-amber-50/70 px-2 py-1 shadow-sm transition-opacity hover:shadow ${ringClass(data.selected, data.root)} ${data.dim ? "opacity-20" : ""}`}
+      className={`node-in cursor-pointer rounded-md border border-amber-300 bg-amber-50/70 px-2 py-1 shadow-sm transition-opacity hover:shadow ${ringClass(data.selected, data.root)} ${data.dim ? "opacity-20" : ""}`}
     >
       <Handle type="target" position={Position.Top} id="t" style={{ left: "35%" }} className={handle} />
       <Handle type="source" position={Position.Right} id="r" className={handle} />
@@ -123,6 +130,8 @@ interface Props {
   graph: RunGraph;
   selectedId: string | null;
   inspectorOpen?: boolean;
+  aspect?: number; // width / height of the graph area with the inspector closed
+  live?: boolean; // run in progress: follow the graph as it grows
   highlight: Highlight | null;
   onSelect: (id: string) => void;
 }
@@ -149,7 +158,7 @@ function buildSteps(graph: RunGraph, showModel: boolean): Step[] {
   const stepOf = new Map<string, Step>();
   let pending: TraceEvent[] = [];
   for (const e of events) {
-    if (e.event_type === "model_call") {
+    if (e.event_type === "model_call" || e.event_type === "user_message") {
       pending.push(e);
       continue;
     }
@@ -231,18 +240,6 @@ function layout(graph: RunGraph, showModel: boolean, targetAspect: number) {
   return { pos, columns };
 }
 
-/** Width/height of the graph area when the inspector is closed (stable while it opens/closes). */
-function useGraphAspect(): number {
-  const [aspect, setAspect] = useState(1.6);
-  useEffect(() => {
-    const update = () => setAspect(Math.max(0.8, (window.innerWidth - 256) / Math.max(300, window.innerHeight - 44)));
-    update();
-    window.addEventListener("resize", update);
-    return () => window.removeEventListener("resize", update);
-  }, []);
-  return aspect;
-}
-
 function Popover({
   label,
   children,
@@ -272,7 +269,7 @@ function Popover({
   );
 }
 
-function GraphInner({ graph, selectedId, inspectorOpen = false, highlight, onSelect }: Props) {
+function GraphInner({ graph, selectedId, inspectorOpen = false, aspect = 1.6, live = false, highlight, onSelect }: Props) {
   const [showModel, setShowModel] = useState(true);
   // Loop-convention edges (model -> tool -> next model) are inferred, not observed, and wrap
   // across rows; the stacking already shows which model call led to which tool, so they are opt-in.
@@ -280,7 +277,8 @@ function GraphInner({ graph, selectedId, inspectorOpen = false, highlight, onSel
   const [showSequential, setShowSequential] = useState(false);
   const { setCenter, getViewport, fitView } = useReactFlow();
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const aspect = useGraphAspect();
+  // Live runs: re-fit as nodes arrive, until the user pans/zooms (then "Follow live" resumes).
+  const [following, setFollowing] = useState(true);
 
   const { pos: positions, columns } = useMemo(() => layout(graph, showModel, aspect), [graph, showModel, aspect]);
 
@@ -308,12 +306,13 @@ function GraphInner({ graph, selectedId, inspectorOpen = false, highlight, onSel
         const dim = highlight !== null && !inSlice;
         const src = positions.get(e.source_node_id)!;
         const dst = positions.get(e.target_node_id)!;
+        const stacked = Math.abs(src.x - dst.x) < 1 && src.y < dst.y;
         const handles =
           e.edge_type === "WROTE"
             ? { sourceHandle: "b", targetHandle: "t" }
             : e.edge_type === "READ_FROM"
               ? { sourceHandle: "r", targetHandle: src.y < dst.y - 20 ? "t" : "bt" }
-              : e.edge_type === "INVOKED" && Math.abs(src.x - dst.x) < 1
+              : (e.edge_type === "INVOKED" || e.edge_type === "STEERED") && stacked
                 ? { sourceHandle: "b", targetHandle: "t" }
                 : { sourceHandle: "r", targetHandle: "l" };
         return {
@@ -336,11 +335,21 @@ function GraphInner({ graph, selectedId, inspectorOpen = false, highlight, onSel
       });
   }, [graph, positions, highlight, showContext, showSequential]);
 
+  const nodeCount = nodes.length;
+  const wasLive = useRef(live);
+  useEffect(() => {
+    const justFinished = wasLive.current && !live;
+    wasLive.current = live;
+    if (!following || !(live || justFinished)) return;
+    const t = window.setTimeout(() => fitView({ padding: 0.08, duration: 350, maxZoom: 1 }), 80);
+    return () => window.clearTimeout(t);
+  }, [live, following, nodeCount, fitView]);
+
   // When the inspector closes, zoom back out to the whole run (after the canvas has resized).
   const wasOpen = useRef(inspectorOpen);
   useEffect(() => {
     if (wasOpen.current && !inspectorOpen) {
-      const t = window.setTimeout(() => fitView({ padding: 0.06, duration: 300 }), 60);
+      const t = window.setTimeout(() => fitView({ padding: 0.06, duration: 300, maxZoom: 1 }), 60);
       wasOpen.current = inspectorOpen;
       return () => window.clearTimeout(t);
     }
@@ -369,15 +378,29 @@ function GraphInner({ graph, selectedId, inspectorOpen = false, highlight, onSel
         edges={edges}
         nodeTypes={nodeTypes}
         onNodeClick={(_, n) => onSelect(n.id)}
+        onMoveStart={(event) => {
+          if (event && live) setFollowing(false); // a user gesture, not a programmatic fit
+        }}
         nodesDraggable={false}
         nodesConnectable={false}
         fitView
-        fitViewOptions={{ padding: 0.06 }}
+        fitViewOptions={{ padding: 0.06, maxZoom: 1 }}
         minZoom={0.15}
         proOptions={{ hideAttribution: true }}
       >
         <Background gap={18} size={1} color="#e4e4e7" />
         <Controls showInteractive={false} position="bottom-left" />
+        {live && !following && (
+          <Panel position="top-left">
+            <button
+              type="button"
+              onClick={() => setFollowing(true)}
+              className="rounded-md border border-amber-300 bg-white/95 px-2 py-1 text-[11.5px] text-amber-700 shadow-sm hover:bg-amber-50"
+            >
+              ⤢ Follow live
+            </button>
+          </Panel>
+        )}
         <Popover label="View" position="top-right">
           <label className="flex items-center gap-1.5">
             <input type="checkbox" checked={showModel} onChange={(e) => setShowModel(e.target.checked)} /> model calls
@@ -405,8 +428,11 @@ function GraphInner({ graph, selectedId, inspectorOpen = false, highlight, onSel
             <div className="flex items-center gap-1.5">
               <span className="h-2.5 w-4 rounded-sm border border-amber-300 bg-amber-50" /> file version
             </div>
+            <div className="flex items-center gap-1.5">
+              <span className="h-2.5 w-4 rounded-sm border border-indigo-300 bg-indigo-50" /> your message
+            </div>
           </div>
-          {(["READ_FROM", "WROTE", "INVOKED", "TOOL_RESULT", "SEQUENTIAL"] as EdgeType[]).map((t) => (
+          {(["READ_FROM", "WROTE", "STEERED", "INVOKED", "TOOL_RESULT", "SEQUENTIAL"] as EdgeType[]).map((t) => (
             <div key={t} className="flex items-center gap-1.5">
               <svg width="22" height="6">
                 <line x1="0" y1="3" x2="22" y2="3" stroke={EDGE_STYLE[t].color} strokeWidth={2} strokeDasharray={EDGE_STYLE[t].dash} />

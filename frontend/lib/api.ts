@@ -6,7 +6,10 @@ import type {
   EventDiff,
   FileHistory,
   ForkResult,
+  LauncherInfo,
   Run,
+  RunControl,
+  RunListItem,
   RunGraph,
   RunSummary,
   TraceEvent,
@@ -54,6 +57,13 @@ const enc = encodeURIComponent;
 
 export const api = {
   runs: () => request<Run[]>("/runs"),
+  runsOverview: () => request<RunListItem[]>("/runs/overview"),
+  controls: (runId: string) => request<RunControl[]>(`/runs/${enc(runId)}/controls`),
+  sendMessage: (runId: string, text: string) =>
+    request<RunControl>(`/runs/${enc(runId)}/messages`, { method: "POST", body: JSON.stringify({ text }) }),
+  stopRun: (runId: string) => request<RunControl>(`/runs/${enc(runId)}/stop`, { method: "POST" }),
+  launchers: () => request<LauncherInfo[]>("/launchers"),
+  launch: (name: string) => request<{ run_id: string }>(`/launchers/${enc(name)}/runs`, { method: "POST" }),
   summary: (runId: string) => request<RunSummary>(`/runs/${enc(runId)}/summary`),
   events: (runId: string) => request<TraceEvent[]>(`/runs/${enc(runId)}/events`),
   graph: (runId: string) => request<RunGraph>(`/runs/${enc(runId)}/graph`),
@@ -71,7 +81,7 @@ export const api = {
   fork: (checkpointId: string, instruction: string) =>
     request<ForkResult>(`/checkpoints/${enc(checkpointId)}/fork`, {
       method: "POST",
-      body: JSON.stringify({ instruction: instruction || null }),
+      body: JSON.stringify({ instruction: instruction || null, background: true }),
     }),
   startDemo: () => request<{ run_id: string }>("/demo/runs", { method: "POST" }),
   streamUrl: (runId: string) => `${API_BASE}/runs/${enc(runId)}/stream`,

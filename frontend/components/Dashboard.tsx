@@ -6,17 +6,27 @@ import type {
   CheckpointSummary,
   DependencySlice,
   ForkResult,
-  Run,
+  LauncherInfo,
+  RunControl,
   RunGraph,
+  RunListItem,
   RunSummary,
   TraceEvent,
 } from "@/lib/types";
 import ForkPanel from "./ForkPanel";
 import GraphView, { type Highlight } from "./GraphView";
 import Inspector from "./Inspector";
+import LiveBar from "./LiveBar";
+import RunsPanel from "./RunsPanel";
 import SlicePanel from "./SlicePanel";
 import Timeline from "./Timeline";
 import TopBar from "./TopBar";
+
+const RUNS_POLL_MS = 2000; // the runs panel picks up runs started anywhere (SDK in another process)
+const RUNS_PANEL_W = 240;
+const RUNS_PANEL_COLLAPSED_W = 40;
+const TIMELINE_W = 224;
+const TOPBAR_H = 44;
 
 interface RunData {
   runId: string;
@@ -24,6 +34,7 @@ interface RunData {
   events: TraceEvent[];
   graph: RunGraph;
   checkpoints: CheckpointSummary[];
+  controls: RunControl[];
 }
 
 function readUrl(): { run: string | null; node: string | null } {
@@ -38,6 +49,21 @@ function writeUrl(run: string | null, node: string | null) {
   if (node) p.set("node", node);
   const qs = p.toString();
   window.history.replaceState(null, "", qs ? `?${qs}` : window.location.pathname);
+}
+
+/** Width/height of the graph area with the inspector closed (stable while it opens and closes). */
+function useGraphAspect(runsCollapsed: boolean): number {
+  const [aspect, setAspect] = useState(1.6);
+  useEffect(() => {
+    const update = () => {
+      const left = runsCollapsed ? RUNS_PANEL_COLLAPSED_W : RUNS_PANEL_W;
+      setAspect(Math.max(0.8, (window.innerWidth - left - TIMELINE_W) / Math.max(300, window.innerHeight - TOPBAR_H)));
+    };
+    update();
+    window.addEventListener("resize", update);
+    return () => window.removeEventListener("resize", update);
+  }, [runsCollapsed]);
+  return aspect;
 }
 
 /** A small floating hint on the graph: where to start, or which slice is highlighted. */
@@ -58,10 +84,9 @@ function GraphHint({
 }) {
   const pill =
     "pointer-events-auto flex items-center gap-2 whitespace-nowrap rounded-full border bg-white/95 px-3 py-1 text-[12px] shadow-sm";
-  let content: React.ReactNode = null;
   if (slice) {
     const root = slice.nodes.find((n) => n.node_id === slice.root_id);
-    content = (
+    return (
       <div className={`${pill} border-amber-300`}>
         <span className="text-amber-600">{slice.direction === "upstream" ? "↑" : "↓"}</span>
         <span>
@@ -73,30 +98,31 @@ function GraphHint({
         </button>
       </div>
     );
-  } else if (!selected && !overviewOpen) {
-    const failed = data.summary.validations.find((v) => v.status === "failed");
-    content = (
-      <div className={`${pill} border-zinc-200 text-zinc-600`}>
-        <span>Click any step or file to inspect it.</span>
-        {failed && (
-          <button className="font-medium text-red-700 hover:underline" onClick={() => onOpen(failed.event_id)}>
-            Start with the failed check: {failed.name} →
-          </button>
-        )}
-      </div>
-    );
   }
-  if (!content) return null;
-  return <div className="pointer-events-none absolute bottom-4 left-1/2 z-10 -translate-x-1/2">{content}</div>;
+  if (selected || overviewOpen) return null;
+  const failed = data.summary.validations.find((v) => v.status === "failed");
+  return (
+    <div className={`${pill} border-zinc-200 text-zinc-600`}>
+      <span>Click any step or file to inspect it.</span>
+      {failed && (
+        <button className="font-medium text-red-700 hover:underline" onClick={() => onOpen(failed.event_id)}>
+          Start with the failed check: {failed.name} →
+        </button>
+      )}
+    </div>
+  );
 }
 
 export default function Dashboard() {
-  const [runs, setRuns] = useState<Run[]>([]);
+  const [items, setItems] = useState<RunListItem[]>([]);
+  const [itemsLoaded, setItemsLoaded] = useState(false);
+  const [launchers, setLaunchers] = useState<LauncherInfo[]>([]);
+  const [launching, setLaunching] = useState(false);
+  const [runsCollapsed, setRunsCollapsed] = useState(false);
   const [runId, setRunId] = useState<string | null>(null);
   const [data, setData] = useState<RunData | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
   const [slice, setSlice] = useState<DependencySlice | null>(null);
   const [preset, setPreset] = useState("default");
@@ -104,58 +130,73 @@ export default function Dashboard() {
   const [notice, setNotice] = useState<string | null>(null);
   const [overviewOpen, setOverviewOpen] = useState(false);
   const loadSeq = useRef(0);
+  const aspect = useGraphAspect(runsCollapsed);
 
-  const loadRuns = useCallback(async () => {
-    const list = await api.runs();
-    setRuns(list);
+  const loadItems = useCallback(async () => {
+    const list = await api.runsOverview();
+    setItems(list);
+    setItemsLoaded(true);
     return list;
   }, []);
 
   const loadRun = useCallback(async (id: string) => {
     const seq = ++loadSeq.current;
-    const [summary, events, graph, checkpoints] = await Promise.all([
+    const [summary, events, graph, checkpoints, controls] = await Promise.all([
       api.summary(id),
       api.events(id),
       api.graph(id),
       api.checkpoints(id),
+      api.controls(id),
     ]);
     if (seq === loadSeq.current) {
-      setData({ runId: id, summary, events, graph, checkpoints });
+      setData({ runId: id, summary, events, graph, checkpoints, controls });
       setRefreshKey((k) => k + 1);
     }
   }, []);
 
-  // Initial load: honour ?run=&node= if present, otherwise newest run.
+  // Initial load: ?run=&node= if present, else a live run, else the newest run.
   useEffect(() => {
     const url = readUrl();
-    loadRuns()
+    api.launchers().then(setLaunchers).catch(() => {});
+    loadItems()
       .then((list) => {
-        const initial = url.run && list.some((r) => r.run_id === url.run) ? url.run : list.at(-1)?.run_id ?? null;
+        const byNewest = [...list].sort((a, b) => b.run.started_at.localeCompare(a.run.started_at));
+        const initial =
+          url.run && list.some((i) => i.run.run_id === url.run)
+            ? url.run
+            : (byNewest.find((i) => i.run.status === "running") ?? byNewest[0])?.run.run_id ?? null;
         setRunId(initial);
         if (initial === url.run) setSelected(url.node);
       })
       .catch((e: ApiError) => setError(e.message));
-  }, [loadRuns]);
+  }, [loadItems]);
+
+  // The runs panel polls so runs started anywhere show up (and live ones update their counts).
+  useEffect(() => {
+    const t = window.setInterval(() => loadItems().catch(() => {}), RUNS_POLL_MS);
+    return () => window.clearInterval(t);
+  }, [loadItems]);
 
   useEffect(() => {
     if (!runId) return;
     loadRun(runId).catch((e: ApiError) => setError(e.message));
   }, [runId, loadRun]);
 
-  // Live updates while a run is in progress (SSE; server polls SQLite).
-  const runStatus = data?.runId === runId ? data?.summary.run.status : undefined;
+  // Live updates for the open run while it is in progress (SSE; the server polls SQLite).
+  const current = data && data.runId === runId ? data : null;
+  const live = current?.summary.run.status === "running";
   useEffect(() => {
-    if (!runId || runStatus !== "running") return;
+    if (!runId || !live) return;
     const es = new EventSource(api.streamUrl(runId));
     es.addEventListener("update", () => loadRun(runId).catch(() => {}));
     es.addEventListener("done", () => {
       es.close();
       loadRun(runId).catch(() => {});
-      loadRuns().catch(() => {});
+      loadItems().catch(() => {});
     });
     es.onerror = () => es.close();
     return () => es.close();
-  }, [runId, runStatus, loadRun, loadRuns]);
+  }, [runId, live, loadRun, loadItems]);
 
   useEffect(() => {
     writeUrl(runId, selected);
@@ -194,8 +235,6 @@ export default function Dashboard() {
     return () => window.removeEventListener("keydown", onKey);
   }, [closeInspector]);
 
-  useEffect(() => setSlice(null), [runId]);
-
   const traverse = useCallback(
     async (direction: "upstream" | "downstream", rootId?: string, edgePreset?: string) => {
       const root = rootId ?? selected;
@@ -233,7 +272,7 @@ export default function Dashboard() {
     [slice],
   );
 
-  const graphNodeIds = useMemo(() => new Set(data?.graph.nodes.map((n) => n.node_id) ?? []), [data]);
+  const graphNodeIds = useMemo(() => new Set(current?.graph.nodes.map((n) => n.node_id) ?? []), [current]);
 
   const navigate = useCallback(
     async (nodeId: string, targetRun?: string) => {
@@ -260,48 +299,62 @@ export default function Dashboard() {
 
   const onForked = useCallback(
     async (result: ForkResult) => {
-      await loadRuns();
+      await loadItems();
       selectRun(result.run_id);
       setNotice(
-        `Forked ${result.run_id} from ${result.checkpoint_id} — branch ${result.status}. The original run is unchanged.`,
+        result.status === "running"
+          ? `Forked from ${result.checkpoint_id}: the new branch is running live. The original run is unchanged.`
+          : `Forked from ${result.checkpoint_id}: branch ${result.status}. The original run is unchanged.`,
       );
     },
-    [loadRuns, selectRun],
+    [loadItems, selectRun],
   );
 
-  const startDemo = useCallback(async () => {
-    setBusy(true);
-    setError(null);
-    try {
-      const { run_id } = await api.startDemo();
-      await loadRuns();
-      selectRun(run_id);
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  }, [loadRuns, selectRun]);
+  const launch = useCallback(
+    async (name: string) => {
+      setLaunching(true);
+      setError(null);
+      try {
+        const { run_id } = await api.launch(name);
+        await loadItems();
+        selectRun(run_id);
+      } catch (e) {
+        setError((e as Error).message);
+      } finally {
+        setLaunching(false);
+      }
+    },
+    [loadItems, selectRun],
+  );
+
+  const sendMessage = useCallback(
+    async (text: string) => {
+      if (!runId) return;
+      await api.sendMessage(runId, text);
+      await loadRun(runId);
+    },
+    [runId, loadRun],
+  );
+
+  const stopRun = useCallback(async () => {
+    if (!runId) return;
+    await api.stopRun(runId);
+    await loadRun(runId);
+  }, [runId, loadRun]);
 
   const checkpointEventIds = useMemo(
-    () => new Set(data?.checkpoints.map((c) => c.boundary_event_id) ?? []),
-    [data],
+    () => new Set(current?.checkpoints.map((c) => c.boundary_event_id) ?? []),
+    [current],
   );
-
-  const current = data && data.runId === runId ? data : null;
 
   return (
     <div className="flex h-screen flex-col">
       <TopBar
-        runs={runs}
-        runId={runId}
         summary={current?.summary ?? null}
         onSelectRun={selectRun}
-        onStartDemo={startDemo}
         onShowRunInfo={toggleRunInfo}
         onOpenNode={setSelected}
         runInfoOpen={overviewOpen && !selected}
-        busy={busy}
       />
       {error && (
         <div className="flex items-center justify-between border-b border-red-200 bg-red-50 px-3 py-1.5 text-red-700">
@@ -319,34 +372,54 @@ export default function Dashboard() {
           </button>
         </div>
       )}
-      {!runId && !error && (
-        <div className="flex flex-1 items-center justify-center text-zinc-500">
-          No runs recorded yet. Click “Run demo agent” or run <code className="mx-1 font-mono">agentrace demo run</code>.
-        </div>
-      )}
-      {runId && (
-        <div className="flex min-h-0 flex-1">
-          <Timeline
-            events={current?.events ?? []}
-            checkpointEventIds={checkpointEventIds}
-            selectedId={selected}
-            highlighted={highlight?.nodes ?? null}
-            onSelect={setSelected}
-          />
-          <main className="relative min-w-0 flex-1 bg-zinc-50">
-            {current && (
-              <GraphView
-                key={current.runId}
-                graph={current.graph}
-                selectedId={selected}
-                inspectorOpen={!!selected || overviewOpen}
-                highlight={highlight}
-                onSelect={setSelected}
-              />
-            )}
-            {current && <GraphHint data={current} selected={selected} overviewOpen={overviewOpen} slice={slice} onOpen={setSelected} onClearSlice={() => setSlice(null)} />}
-          </main>
-          {(selected || overviewOpen) && (
+      <div className="flex min-h-0 flex-1">
+        <RunsPanel
+          items={items}
+          selectedRunId={runId}
+          launchers={launchers}
+          launching={launching}
+          collapsed={runsCollapsed}
+          onSelect={selectRun}
+          onLaunch={launch}
+          onToggle={() => setRunsCollapsed((c) => !c)}
+        />
+        <main className="relative min-w-0 flex-1 bg-zinc-50">
+          {current && (
+            <GraphView
+              key={current.runId}
+              graph={current.graph}
+              selectedId={selected}
+              inspectorOpen={!!selected || overviewOpen}
+              aspect={aspect}
+              live={live}
+              highlight={highlight}
+              onSelect={setSelected}
+            />
+          )}
+          {!runId && itemsLoaded && !error && (
+            <div className="flex h-full items-center justify-center px-6 text-center text-zinc-500">
+              No runs recorded yet. Start one with <b className="mx-1">+ New run</b> on the left, or run an agent
+              instrumented with the SDK.
+            </div>
+          )}
+          {current && (
+            <div className="pointer-events-none absolute bottom-4 left-1/2 z-10 flex w-full -translate-x-1/2 justify-center">
+              {live ? (
+                <LiveBar events={current.events} controls={current.controls} onSend={sendMessage} onStop={stopRun} />
+              ) : (
+                <GraphHint
+                  data={current}
+                  selected={selected}
+                  overviewOpen={overviewOpen}
+                  slice={slice}
+                  onOpen={setSelected}
+                  onClearSlice={() => setSlice(null)}
+                />
+              )}
+            </div>
+          )}
+        </main>
+        {runId && (selected || overviewOpen) && (
           <Inspector
             runId={runId}
             summary={current?.summary ?? null}
@@ -374,9 +447,18 @@ export default function Dashboard() {
               <ForkPanel key={checkpoint.checkpoint_id} checkpoint={checkpoint} onForked={onForked} />
             )}
           />
-          )}
-        </div>
-      )}
+        )}
+        {runId && (
+          <Timeline
+            events={current?.events ?? []}
+            checkpointEventIds={checkpointEventIds}
+            selectedId={selected}
+            highlighted={highlight?.nodes ?? null}
+            follow={live && !selected}
+            onSelect={setSelected}
+          />
+        )}
+      </div>
     </div>
   );
 }

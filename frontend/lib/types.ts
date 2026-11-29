@@ -1,13 +1,14 @@
 // Mirrors the Pydantic models in src/agentrace/models.py and core/queries.py.
 
-export type RunStatus = "running" | "completed" | "failed";
-export type EventType = "model_call" | "tool_call" | "agent_start" | "agent_end" | "validation";
+export type RunStatus = "running" | "completed" | "failed" | "stopped";
+export type EventType = "model_call" | "tool_call" | "agent_start" | "agent_end" | "validation" | "user_message";
 export type EventStatus = "running" | "succeeded" | "failed";
 export type EdgeType =
   | "READ_FROM"
   | "WROTE"
   | "INVOKED"
   | "TOOL_RESULT"
+  | "STEERED"
   | "SPAWNED"
   | "RETURNED"
   | "RESTORED_FROM"
@@ -184,6 +185,28 @@ export interface DependencySlice {
   nodes: NodeRef[];
   edges: Edge[];
   truncated: boolean;
+}
+
+export interface RunListItem {
+  run: Run;
+  event_count: number;
+  validation: "passed" | "failed" | null;
+  pending_controls: number;
+}
+
+export interface RunControl {
+  control_id: string;
+  run_id: string;
+  kind: "message" | "stop";
+  text: string | null;
+  created_at: string;
+  delivered_at: string | null;
+  delivered_event_id: string | null;
+}
+
+export interface LauncherInfo {
+  name: string;
+  description: string;
 }
 
 export interface ForkResult {

@@ -9,6 +9,7 @@ export const TYPE_STYLE: Record<EventType, { label: string; cls: string }> = {
   validation: { label: "CHECK", cls: "bg-emerald-100 text-emerald-700 border-emerald-200" },
   agent_start: { label: "START", cls: "bg-zinc-100 text-zinc-600 border-zinc-200" },
   agent_end: { label: "END", cls: "bg-zinc-100 text-zinc-600 border-zinc-200" },
+  user_message: { label: "YOU", cls: "bg-indigo-100 text-indigo-700 border-indigo-200" },
 };
 
 export function TypePill({ type }: { type: EventType }) {
@@ -22,7 +23,13 @@ export function TypePill({ type }: { type: EventType }) {
 
 export function StatusDot({ status }: { status: EventStatus | string }) {
   const cls =
-    status === "failed" ? "bg-red-500" : status === "running" ? "bg-amber-400 animate-pulse" : "bg-emerald-500";
+    status === "failed"
+      ? "bg-red-500"
+      : status === "running"
+        ? "bg-amber-400 animate-pulse"
+        : status === "stopped"
+          ? "bg-zinc-400"
+          : "bg-emerald-500";
   return <span title={status} className={`inline-block h-2 w-2 shrink-0 rounded-full ${cls}`} />;
 }
 
@@ -32,7 +39,9 @@ export function StatusBadge({ status, label }: { status: string; label?: string 
       ? "bg-red-50 text-red-700 border-red-200"
       : status === "running"
         ? "bg-amber-50 text-amber-700 border-amber-200"
-        : "bg-emerald-50 text-emerald-700 border-emerald-200";
+        : status === "stopped"
+          ? "bg-zinc-100 text-zinc-600 border-zinc-300"
+          : "bg-emerald-50 text-emerald-700 border-emerald-200";
   return <span className={`rounded border px-1.5 py-0.5 text-[11px] font-medium ${cls}`}>{label ?? status}</span>;
 }
 
