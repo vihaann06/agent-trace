@@ -15,7 +15,7 @@ from typing import Any, Iterable, TypeVar
 
 from pydantic import BaseModel
 
-from agentrace.models import ArtifactVersion, Checkpoint, Edge, Event, Run
+from agentrace.models import ArtifactVersion, Checkpoint, ControlKind, Edge, Event, Run, RunControl
 
 T = TypeVar("T", bound=BaseModel)
 
@@ -89,6 +89,16 @@ CREATE TABLE IF NOT EXISTS checkpoints (
     created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_ckpt_run ON checkpoints(run_id, sequence_number);
+CREATE TABLE IF NOT EXISTS run_controls (
+    control_id TEXT PRIMARY KEY,
+    run_id TEXT NOT NULL REFERENCES runs(run_id),
+    kind TEXT NOT NULL,
+    text TEXT,
+    created_at TEXT NOT NULL,
+    delivered_at TEXT,
+    delivered_event_id TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_controls_run ON run_controls(run_id, delivered_at);
 """
 
 _JSON_COLUMNS = {"inputs", "outputs", "metadata", "agent_state", "workspace_manifest"}
@@ -177,6 +187,23 @@ class Database:
                 Run, "SELECT * FROM runs WHERE project_id = ? ORDER BY started_at", (project_id,)
             )
         return self._query_models(Run, "SELECT * FROM runs ORDER BY started_at")
+
+    def run_stats(self) -> dict[str, dict[str, int]]:
+        """Per run: event count, validation count, failed validation count (one query)."""
+        rows = self._query(
+            "SELECT run_id, COUNT(*) AS events,"
+            " SUM(event_type = 'validation') AS validations,"
+            " SUM(event_type = 'validation' AND status = 'failed') AS failed_validations"
+            " FROM events GROUP BY run_id"
+        )
+        return {
+            r["run_id"]: {
+                "events": r["events"],
+                "validations": r["validations"] or 0,
+                "failed_validations": r["failed_validations"] or 0,
+            }
+            for r in rows
+        }
 
     def run_lineage(self, run_id: str) -> list[Run]:
         """The run followed by its ancestors (parent, grandparent, ...)."""
@@ -285,6 +312,29 @@ class Database:
             Checkpoint,
             "SELECT * FROM checkpoints WHERE run_id = ? ORDER BY sequence_number",
             (run_id,),
+        )
+
+    # ------------------------------------------------------------- run controls
+
+    def insert_control(self, control: RunControl) -> None:
+        self._insert("run_controls", self._to_row(control))
+
+    def list_controls(
+        self, run_id: str, pending_only: bool = False, kind: ControlKind | None = None
+    ) -> list[RunControl]:
+        sql = "SELECT * FROM run_controls WHERE run_id = ?"
+        params: list[Any] = [run_id]
+        if pending_only:
+            sql += " AND delivered_at IS NULL"
+        if kind is not None:
+            sql += " AND kind = ?"
+            params.append(kind.value)
+        return self._query_models(RunControl, sql + " ORDER BY created_at, rowid", params)
+
+    def mark_control_delivered(self, control_id: str, delivered_at: str, event_id: str | None) -> None:
+        self._update(
+            "run_controls", "control_id", control_id,
+            {"delivered_at": delivered_at, "delivered_event_id": event_id},
         )
 
     def checkpoints_for_event(self, event_id: str) -> list[Checkpoint]:

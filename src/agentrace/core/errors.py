@@ -8,3 +8,7 @@ class NotFoundError(AgenTraceError):
 
 class InvalidRequestError(AgenTraceError):
     code = "invalid_request"
+
+
+class ConflictError(AgenTraceError):
+    code = "conflict"

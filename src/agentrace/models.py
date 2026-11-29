@@ -43,6 +43,7 @@ class RunStatus(str, Enum):
     RUNNING = "running"
     COMPLETED = "completed"  # execution finished without an uncaught exception
     FAILED = "failed"  # execution raised
+    STOPPED = "stopped"  # stopped on request (dashboard / API) at a step boundary
 
 
 class EventType(str, Enum):
@@ -51,6 +52,7 @@ class EventType(str, Enum):
     AGENT_START = "agent_start"
     AGENT_END = "agent_end"
     VALIDATION = "validation"
+    USER_MESSAGE = "user_message"  # steering message delivered to a running agent
 
 
 class EventStatus(str, Enum):
@@ -77,6 +79,7 @@ class EdgeType(str, Enum):
     # Agent context / control flow (SDK loop convention or explicit)
     INVOKED = "INVOKED"  # model call -> tool call whose arguments it produced
     TOOL_RESULT = "TOOL_RESULT"  # tool event -> model call that consumed its result
+    STEERED = "STEERED"  # user message -> model call it was delivered to
     SPAWNED = "SPAWNED"  # parent event -> child agent start
     RETURNED = "RETURNED"  # child agent end -> consuming parent event
     # Lineage across branches
@@ -89,7 +92,7 @@ ARTIFACT_EDGES: frozenset[EdgeType] = frozenset(
     {EdgeType.READ_FROM, EdgeType.WROTE, EdgeType.RESTORED_FROM}
 )
 CONTEXT_EDGES: frozenset[EdgeType] = frozenset(
-    {EdgeType.INVOKED, EdgeType.TOOL_RESULT, EdgeType.SPAWNED, EdgeType.RETURNED}
+    {EdgeType.INVOKED, EdgeType.TOOL_RESULT, EdgeType.STEERED, EdgeType.SPAWNED, EdgeType.RETURNED}
 )
 # Default slice: explicit artifact flow plus agent-boundary flow. INVOKED /
 # TOOL_RESULT are opt-in because in an accumulating-context agent loop every
@@ -109,8 +112,14 @@ class Evidence(str, Enum):
     DECLARED_WRITE = "declared_write"  # trace.record_write() inside the event
     LOOP_CONVENTION = "loop_convention"  # SDK agent-loop convention (see sdk docs)
     EXPLICIT = "explicit"  # trace.link() by the integrator
+    STEERING = "steering"  # message delivered by trace.take_steering() before the model call
     CHECKPOINT_RESTORE = "checkpoint_restore"
     EVENT_ORDER = "event_order"
+
+
+class ControlKind(str, Enum):
+    MESSAGE = "message"  # steering text for the agent's next model call
+    STOP = "stop"  # stop the run at the next traced step
 
 
 class CheckpointPosition(str, Enum):
@@ -175,6 +184,18 @@ class Edge(_Model):
     edge_type: EdgeType
     metadata: dict[str, Any] = Field(default_factory=dict)
     created_at: datetime
+
+
+class RunControl(_Model):
+    """A request sent to a running agent (from the dashboard/API), delivered via the SDK."""
+
+    control_id: str
+    run_id: str
+    kind: ControlKind
+    text: str | None = None
+    created_at: datetime
+    delivered_at: datetime | None = None
+    delivered_event_id: str | None = None  # the user_message event that delivered a message
 
 
 class ManifestEntry(_Model):

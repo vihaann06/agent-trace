@@ -32,6 +32,13 @@ Recording semantics
   event (unattributed).
 * A **checkpoint** (position ``before``) is captured immediately before every
   top-level tool call of the root agent: adapter state + workspace manifest.
+* **Live control.** While a run is in progress, the dashboard/API can queue
+  steering messages and stop requests (``run_controls`` table). The agent
+  collects messages with ``trace.take_steering()`` at a safe point (before a
+  model call) and must add them to its context; each becomes a ``user_message``
+  event with a ``STEERED`` edge to the next model call. A stop request raises
+  ``RunStopped`` at the next top-level traced step; ``trace.run`` absorbs it and
+  marks the run ``stopped``.
 
 Only synchronous, single-threaded execution with one active run per tracer is
 supported in MVP 0.
@@ -55,6 +62,7 @@ from agentrace.models import (
     ArtifactVersion,
     ChangeType,
     Checkpoint,
+    ControlKind,
     CheckpointPosition,
     Edge,
     EdgeType,
@@ -77,6 +85,14 @@ logger = logging.getLogger("agentrace")
 
 F = TypeVar("F", bound=Callable[..., Any])
 _UNSET: Any = object()
+
+
+class RunStopped(BaseException):
+    """Raised at the next traced step after a stop was requested for the run.
+
+    A BaseException (like KeyboardInterrupt) so that agent code catching ``Exception``
+    does not swallow it. ``AgenTrace.run`` absorbs it and records the run as stopped.
+    """
 
 
 @dataclass
@@ -237,15 +253,18 @@ class AgenTrace:
             raise
 
         error: BaseException | None = None
+        stopped = False
         try:
             yield run
+        except RunStopped:
+            stopped = True  # requested stop: end the run cleanly, do not propagate
         except BaseException as exc:
             error = exc
             raise
         finally:
-            self._close_run(error)
+            self._close_run(error, stopped)
 
-    def _close_run(self, error: BaseException | None) -> None:
+    def _close_run(self, error: BaseException | None, stopped: bool = False) -> None:
         run = self._run
         assert run is not None
         try:
@@ -260,11 +279,13 @@ class AgenTrace:
             )
             self._finish_event(
                 end,
-                outputs={"run_status": "failed" if error else "completed"},
+                outputs={"run_status": "failed" if error else "stopped" if stopped else "completed"},
                 status=EventStatus.FAILED if error else EventStatus.SUCCEEDED,
                 error=_format_exc(error) if error else None,
             )
-            run.status = RunStatus.FAILED if error else RunStatus.COMPLETED
+            run.status = (
+                RunStatus.FAILED if error else RunStatus.STOPPED if stopped else RunStatus.COMPLETED
+            )
             run.error = f"{type(error).__name__}: {error}" if error else None
             run.completed_at = utcnow()
             self.db.save_run(run)
@@ -411,6 +432,12 @@ class AgenTrace:
         run = self._require_run()
         agent = self._current_agent()
         enclosing = self._enclosing_in_agent(agent)
+        if (
+            agent is not None
+            and enclosing is None
+            and event_type in (EventType.MODEL_CALL, EventType.TOOL_CALL, EventType.VALIDATION)
+        ):
+            self._raise_if_stop_requested()
         pre_scan: dict[str, FileState] | None = None
         if track_workspace:
             producer = next(
@@ -454,7 +481,8 @@ class AgenTrace:
                 )
             if event_type is EventType.MODEL_CALL and agent.pending_results:
                 for source_id, edge_type in agent.pending_results:
-                    self._edge(source_id, event.event_id, edge_type, Evidence.LOOP_CONVENTION)
+                    evidence = Evidence.STEERING if edge_type is EdgeType.STEERED else Evidence.LOOP_CONVENTION
+                    self._edge(source_id, event.event_id, edge_type, evidence)
                 agent.pending_results.clear()
 
         frame = _EventFrame(event, track_workspace, start_state=dict(self._state))
@@ -737,6 +765,44 @@ class AgenTrace:
             return None
         self._events[-1].declared_writes.add(rel)
         return rel
+
+    # ------------------------------------------------------------ live control
+
+    def _raise_if_stop_requested(self) -> None:
+        run = self._require_run()
+        stops = self.db.list_controls(run.run_id, pending_only=True, kind=ControlKind.STOP)
+        if stops:
+            for control in stops:
+                self.db.mark_control_delivered(control.control_id, utcnow().isoformat(), None)
+            raise RunStopped(f"stop requested for run {run.run_id}")
+
+    def stop_requested(self) -> bool:
+        """True if a stop is pending (for agents that want to wind down on their own)."""
+        if self._run is None:
+            return False
+        return bool(self.db.list_controls(self._run.run_id, pending_only=True, kind=ControlKind.STOP))
+
+    def take_steering(self) -> list[str]:
+        """Collect steering messages queued for this run (oldest first).
+
+        Call it between steps, before a model call, and add the returned texts to the
+        agent's context (e.g. as user messages). Each message is recorded as a
+        ``user_message`` event linked by ``STEERED`` to the agent's next model call.
+        """
+        if self._run is None or not self._agents:
+            return []
+        texts: list[str] = []
+        for control in self.db.list_controls(self._run.run_id, pending_only=True, kind=ControlKind.MESSAGE):
+            frame = self._start_event(
+                EventType.USER_MESSAGE, "user",
+                {"text": control.text, "control_id": control.control_id, "queued_at": control.created_at},
+                track_workspace=False,
+            )
+            self._finish_event(frame, outputs={"delivered": True})
+            self.db.mark_control_delivered(control.control_id, utcnow().isoformat(), frame.event.event_id)
+            self._agents[-1].pending_results.append((frame.event.event_id, EdgeType.STEERED))
+            texts.append(control.text or "")
+        return texts
 
     def link(self, source_node_id: str, target_node_id: str, edge_type: EdgeType, **metadata: Any) -> Edge:
         """Record an explicit edge known to the integrator (evidence ``explicit``)."""
