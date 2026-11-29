@@ -63,7 +63,12 @@ The demo agent is **deterministic and scripted, not an LLM**. Its planner dedupl
 
 ![Forked branch passing validation](docs/img/dashboard-forked.png)
 
-The run's task, validations, final files and checkpoints are under **Run info**. **View** toggles model calls and context/sequential edges, and **Legend** explains the colours. Press **Esc** or **×** to close the inspector and zoom back out to the whole run.
+The run's task, validations, final files and checkpoints are under **Run info**. **View** toggles model calls and context/sequential edges, and **Legend** explains the colours.
+
+Layout:
+- **Panels.** The right panel shows the timeline; opening a node swaps in the inspector. **←** next to the title, or **Esc**, goes back.
+- **Resizing.** Drag either side panel's inner edge to resize it. Double-click the edge to reset its width.
+- **Moving nodes.** Drag any node to move it. Moves are remembered per run, and **View → Reset layout** puts everything back.
 
 **Headless (CLI)**
 

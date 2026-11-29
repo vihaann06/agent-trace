@@ -34,6 +34,7 @@ This file lets a fresh session resume development without prior conversation his
 | 20 | Agents consume steering; server launchers; forks with preset run id | 844726c |
 | 21 | API: background launches/forks, controls endpoints, runs overview | c85bc60 |
 | 22 | Dashboard: runs panel, live graph, steer/stop bar, timeline on the right | f3e3c83 |
+| 23 | Dashboard: inspector replaces timeline (back arrow), resizable panels, draggable nodes | c495eb2 |
 
 Note: the body of commit 6503fa3 lost two backtick-quoted words (`deduplicate`, `agentrace`) to shell expansion. History was not rewritten.
 
@@ -72,7 +73,9 @@ Note: the body of commit 6503fa3 lost two backtick-quoted words (`deduplicate`, 
   - The stop check costs one indexed query per top-level step. `RunStopped` is a BaseException.
   - New edge `STEERED` (user message → model call it reached) and event type `user_message`.
   - New run status `stopped`, and `ConflictError` (409) for controls sent to finished runs.
-- **Dashboard layout:** runs panel (left, polled every 2 s) | graph | inspector (opens on selection) | timeline (right).
+- **Dashboard layout:** runs panel (left, polled every 2 s) | graph | right panel. The right panel shows the timeline, or the inspector when a node or Run info is open, with a back arrow.
+  - Both side panels resize; widths are stored in localStorage (`agentrace.width.*`).
+  - Dragged nodes are stored per run as offsets from the automatic layout (`agentrace.offsets.<run>`). Offsets survive re-flows.
   - Live runs refetch on SSE updates and auto-fit until the user pans or zooms.
   - Forks from the UI start in the background (`background: true`); the API default stays synchronous.
 - **Qwen harness** (`tests/qwen_harness`) mirrors `cs2680/assignment5/starter_code/src`: OpenAI-compatible client, `_schema` tools, `(text, is_error)` dispatcher, `assistant_message`, a step-capped loop ending on `done`.
