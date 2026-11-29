@@ -40,6 +40,56 @@ function writeUrl(run: string | null, node: string | null) {
   window.history.replaceState(null, "", qs ? `?${qs}` : window.location.pathname);
 }
 
+/** A small floating hint on the graph: where to start, or which slice is highlighted. */
+function GraphHint({
+  data,
+  selected,
+  overviewOpen,
+  slice,
+  onOpen,
+  onClearSlice,
+}: {
+  data: RunData;
+  selected: string | null;
+  overviewOpen: boolean;
+  slice: DependencySlice | null;
+  onOpen: (id: string) => void;
+  onClearSlice: () => void;
+}) {
+  const pill =
+    "pointer-events-auto flex items-center gap-2 whitespace-nowrap rounded-full border bg-white/95 px-3 py-1 text-[12px] shadow-sm";
+  let content: React.ReactNode = null;
+  if (slice) {
+    const root = slice.nodes.find((n) => n.node_id === slice.root_id);
+    content = (
+      <div className={`${pill} border-amber-300`}>
+        <span className="text-amber-600">{slice.direction === "upstream" ? "↑" : "↓"}</span>
+        <span>
+          {slice.direction === "upstream" ? "What led to" : "What was affected by"} <b>{root?.label}</b> ·{" "}
+          {slice.nodes.length - 1} node{slice.nodes.length === 2 ? "" : "s"}
+        </span>
+        <button className="text-zinc-500 underline hover:text-zinc-900" onClick={onClearSlice}>
+          clear
+        </button>
+      </div>
+    );
+  } else if (!selected && !overviewOpen) {
+    const failed = data.summary.validations.find((v) => v.status === "failed");
+    content = (
+      <div className={`${pill} border-zinc-200 text-zinc-600`}>
+        <span>Click any step or file to inspect it.</span>
+        {failed && (
+          <button className="font-medium text-red-700 hover:underline" onClick={() => onOpen(failed.event_id)}>
+            Start with the failed check: {failed.name} →
+          </button>
+        )}
+      </div>
+    );
+  }
+  if (!content) return null;
+  return <div className="pointer-events-none absolute bottom-4 left-1/2 z-10 -translate-x-1/2">{content}</div>;
+}
+
 export default function Dashboard() {
   const [runs, setRuns] = useState<Run[]>([]);
   const [runId, setRunId] = useState<string | null>(null);
@@ -52,6 +102,7 @@ export default function Dashboard() {
   const [preset, setPreset] = useState("default");
   const [sliceLoading, setSliceLoading] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [overviewOpen, setOverviewOpen] = useState(false);
   const loadSeq = useRef(0);
 
   const loadRuns = useCallback(async () => {
@@ -113,8 +164,35 @@ export default function Dashboard() {
   const selectRun = useCallback((id: string) => {
     setSelected(null);
     setSlice(null);
+    setOverviewOpen(false);
     setRunId(id);
   }, []);
+
+  // The inspector is hidden until a node is selected (or the run overview is requested).
+  const closeInspector = useCallback(() => {
+    setSelected(null);
+    setOverviewOpen(false);
+    setSlice(null);
+  }, []);
+
+  const showOverview = useCallback(() => {
+    setSelected(null);
+    setOverviewOpen(true);
+  }, []);
+
+  const toggleRunInfo = useCallback(() => {
+    if (overviewOpen && !selected) closeInspector();
+    else showOverview();
+  }, [overviewOpen, selected, closeInspector, showOverview]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (e.key === "Escape" && !(target && ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName))) closeInspector();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [closeInspector]);
 
   useEffect(() => setSlice(null), [runId]);
 
@@ -220,6 +298,9 @@ export default function Dashboard() {
         summary={current?.summary ?? null}
         onSelectRun={selectRun}
         onStartDemo={startDemo}
+        onShowRunInfo={toggleRunInfo}
+        onOpenNode={setSelected}
+        runInfoOpen={overviewOpen && !selected}
         busy={busy}
       />
       {error && (
@@ -258,17 +339,23 @@ export default function Dashboard() {
                 key={current.runId}
                 graph={current.graph}
                 selectedId={selected}
+                inspectorOpen={!!selected || overviewOpen}
                 highlight={highlight}
                 onSelect={setSelected}
               />
             )}
+            {current && <GraphHint data={current} selected={selected} overviewOpen={overviewOpen} slice={slice} onOpen={setSelected} onClearSlice={() => setSlice(null)} />}
           </main>
+          {(selected || overviewOpen) && (
           <Inspector
             runId={runId}
             summary={current?.summary ?? null}
             nodeId={selected}
             checkpoints={current?.checkpoints ?? []}
+            events={current?.events ?? []}
             onNavigate={navigate}
+            onClose={closeInspector}
+            onShowOverview={showOverview}
             refreshKey={refreshKey}
             sliceControls={
               <SlicePanel
@@ -287,6 +374,7 @@ export default function Dashboard() {
               <ForkPanel key={checkpoint.checkpoint_id} checkpoint={checkpoint} onForked={onForked} />
             )}
           />
+          )}
         </div>
       )}
     </div>

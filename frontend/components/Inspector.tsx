@@ -10,10 +10,20 @@ import type {
   EventDiff,
   FileHistory,
   RunSummary,
+  TraceEvent,
 } from "@/lib/types";
-import { Json, Mono, Section, StatusBadge, TypePill, durationMs, formatBytes, shortId } from "./ui";
+import { Json, Mono, Section, StatusBadge, TypePill, durationMs, formatBytes, preview, shortId } from "./ui";
 
 type Navigate = (nodeId: string, runId?: string) => void;
+
+/** "#6 deduplicate" for events we know about, a short id otherwise. */
+function useLabel(eventsById: Map<string, TraceEvent>) {
+  return (id: string | null | undefined) => {
+    if (!id) return "—";
+    const e = eventsById.get(id);
+    return e ? `#${e.sequence_number} ${e.name}` : shortId(id);
+  };
+}
 
 function ArtifactChip({ a, onNavigate }: { a: ArtifactVersion; onNavigate: Navigate }) {
   return (
@@ -25,6 +35,15 @@ function ArtifactChip({ a, onNavigate }: { a: ArtifactVersion; onNavigate: Navig
       <span className="min-w-0 flex-1 truncate font-mono text-[11.5px]">{a.path}</span>
       <span className="text-[10.5px] text-zinc-400">{a.change_type}</span>
     </button>
+  );
+}
+
+function Row({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <>
+      <span className="text-zinc-500">{label}</span>
+      <span className="min-w-0 break-all">{children}</span>
+    </>
   );
 }
 
@@ -72,50 +91,51 @@ function DiffView({ diff }: { diff: EventDiff | null }) {
 function EventInspector({
   detail,
   checkpoints,
+  eventsById,
   onNavigate,
   sliceControls,
   forkPanel,
 }: {
   detail: EventDetail;
   checkpoints: CheckpointSummary[];
+  eventsById: Map<string, TraceEvent>;
   onNavigate: Navigate;
   sliceControls?: React.ReactNode;
   forkPanel?: (checkpoint: CheckpointSummary) => React.ReactNode;
 }) {
   const e = detail.event;
+  const label = useLabel(eventsById);
   const [diff, setDiff] = useState<EventDiff | null>(null);
   useEffect(() => {
     setDiff(null);
-    api.diff(e.event_id).then(setDiff).catch(() => setDiff({ event_id: e.event_id, changes: [] }));
-  }, [e.event_id, e.status]);
+    if (detail.writes.length) api.diff(e.event_id).then(setDiff).catch(() => setDiff({ event_id: e.event_id, changes: [] }));
+  }, [e.event_id, e.status, detail.writes.length]);
   const checkpoint = checkpoints.find((c) => c.boundary_event_id === e.event_id);
   const contextEdges = [...detail.incoming, ...detail.outgoing].filter(
     (x) => x.edge_type !== "READ_FROM" && x.edge_type !== "WROTE",
   );
+  const files = [
+    detail.reads.length ? `read ${detail.reads.length}` : "",
+    detail.writes.length ? `wrote ${detail.writes.length}` : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
 
   return (
     <>
-      <Section title="Event">
+      <div className="border-b border-zinc-100 px-4 pb-3 pt-1">
         <div className="flex items-center gap-2">
           <TypePill type={e.event_type} />
-          <span className="text-[14px] font-semibold">{e.name}</span>
-          <span className="ml-auto">
+          <span className="min-w-0 truncate text-[15px] font-semibold">{e.name}</span>
+          <span className="ml-auto shrink-0">
             <StatusBadge status={e.status} />
           </span>
         </div>
-        <div className="mt-1.5 grid grid-cols-[80px_1fr] gap-y-0.5 text-[11.5px]">
-          <span className="text-zinc-500">sequence</span>
-          <span>#{e.sequence_number}</span>
-          <span className="text-zinc-500">agent</span>
-          <span className="font-mono text-[11px]">{e.agent_id}</span>
-          <span className="text-zinc-500">duration</span>
-          <span>{durationMs(e.started_at, e.completed_at)}</span>
-          <span className="text-zinc-500">id</span>
-          <Mono>{e.event_id}</Mono>
+        <div className="mt-1 text-[11.5px] text-zinc-500">
+          step #{e.sequence_number} · {durationMs(e.started_at, e.completed_at)}
+          {files && <> · {files}</>}
         </div>
-      </Section>
-
-      {sliceControls}
+      </div>
 
       {e.error && (
         <Section title="Error">
@@ -123,20 +143,20 @@ function EventInspector({
         </Section>
       )}
 
-      <Section title="Inputs">
+      <Section title="Inputs" collapsible defaultOpen={false} id="event.inputs" summary={preview(e.inputs)}>
         <Json value={e.inputs} />
       </Section>
-      <Section title="Outputs">
+      <Section title="Outputs" collapsible defaultOpen={false} id="event.outputs" summary={preview(e.outputs)}>
         <Json value={e.outputs} />
       </Section>
 
       {(detail.reads.length > 0 || detail.writes.length > 0) && (
-        <Section title="Artifacts">
-          {detail.reads.length > 0 && <div className="mb-0.5 text-[10.5px] text-zinc-500">read (declared)</div>}
+        <Section title="Files" collapsible defaultOpen={false} id="event.files" summary={files}>
+          {detail.reads.length > 0 && <div className="mb-0.5 text-[10.5px] text-zinc-500">read (declared by the tool)</div>}
           {detail.reads.map((a) => (
             <ArtifactChip key={a.artifact_version_id} a={a} onNavigate={onNavigate} />
           ))}
-          {detail.writes.length > 0 && <div className="mb-0.5 mt-1 text-[10.5px] text-zinc-500">wrote (observed)</div>}
+          {detail.writes.length > 0 && <div className="mb-0.5 mt-1 text-[10.5px] text-zinc-500">wrote (observed in the workspace)</div>}
           {detail.writes.map((a) => (
             <ArtifactChip key={a.artifact_version_id} a={a} onNavigate={onNavigate} />
           ))}
@@ -144,42 +164,73 @@ function EventInspector({
       )}
 
       {detail.writes.length > 0 && (
-        <Section title="File changes">
+        <Section
+          title="File changes"
+          collapsible
+          defaultOpen={false}
+          id="event.diff"
+          summary={`${detail.writes.length} file${detail.writes.length > 1 ? "s" : ""}`}
+        >
           <DiffView diff={diff} />
         </Section>
       )}
 
+      {sliceControls}
+
+      {checkpoint && (
+        <Section title="Fix from here">
+          <div className="text-[11.5px] text-zinc-500">
+            A checkpoint was saved just before this step. Restore it and resume with new instructions.
+          </div>
+          {forkPanel?.(checkpoint)}
+        </Section>
+      )}
+
       {contextEdges.length > 0 && (
-        <Section title="Context edges (loop convention)">
+        <Section
+          title="Agent loop links"
+          collapsible
+          defaultOpen={false}
+          id="event.context"
+          summary={`${contextEdges.length}`}
+        >
           {contextEdges.map((x) => {
-            const other = x.source_node_id === e.event_id ? x.target_node_id : x.source_node_id;
-            const dir = x.source_node_id === e.event_id ? "→" : "←";
+            const outgoing = x.source_node_id === e.event_id;
+            const other = outgoing ? x.target_node_id : x.source_node_id;
             return (
               <button
                 key={x.edge_id}
                 onClick={() => onNavigate(other)}
-                className="flex w-full gap-2 rounded px-1 py-0.5 text-left font-mono text-[11px] hover:bg-zinc-100"
+                className="flex w-full gap-2 rounded px-1 py-0.5 text-left text-[11.5px] hover:bg-zinc-100"
               >
-                <span className="w-24 text-zinc-500">{x.edge_type}</span>
-                <span>{dir}</span>
-                <span>{shortId(other)}</span>
-                <span className="ml-auto text-zinc-400">{String(x.metadata.evidence ?? "")}</span>
+                <span className="w-24 shrink-0 font-mono text-[10.5px] text-zinc-500">{x.edge_type}</span>
+                <span>{outgoing ? "→" : "←"}</span>
+                <span className="truncate">{label(other)}</span>
+                <span className="ml-auto shrink-0 text-[10.5px] text-zinc-400">{String(x.metadata.evidence ?? "")}</span>
               </button>
             );
           })}
         </Section>
       )}
 
-      {checkpoint && (
-        <Section title="Checkpoint">
-          <div className="text-[11.5px] text-zinc-600">
-            <span className="font-medium text-indigo-700">⚑ {shortId(checkpoint.checkpoint_id)}</span> · immediately{" "}
-            {checkpoint.position} #{checkpoint.sequence_number} {checkpoint.boundary_event_name} · {checkpoint.file_count}{" "}
-            files · state: {checkpoint.agent_state_keys.join(", ") || "∅"}
-          </div>
-          {forkPanel?.(checkpoint)}
-        </Section>
-      )}
+      <Section title="Details" collapsible defaultOpen={false} id="event.details">
+        <div className="grid grid-cols-[96px_1fr] gap-y-0.5 text-[11.5px]">
+          <Row label="agent">
+            <span className="font-mono text-[11px]">{e.agent_id}</span>
+          </Row>
+          <Row label="started">{new Date(e.started_at).toLocaleTimeString()}</Row>
+          <Row label="event id">
+            <Mono>{e.event_id}</Mono>
+          </Row>
+          {checkpoint && (
+            <Row label="checkpoint">
+              <Mono>
+                {checkpoint.checkpoint_id} · {checkpoint.file_count} files · state: {checkpoint.agent_state_keys.join(", ") || "∅"}
+              </Mono>
+            </Row>
+          )}
+        </div>
+      </Section>
     </>
   );
 }
@@ -187,14 +238,17 @@ function EventInspector({
 function ArtifactInspector({
   version,
   runId,
+  eventsById,
   onNavigate,
   sliceControls,
 }: {
   version: ArtifactVersion;
   runId: string;
+  eventsById: Map<string, TraceEvent>;
   onNavigate: Navigate;
   sliceControls?: React.ReactNode;
 }) {
+  const label = useLabel(eventsById);
   const [content, setContent] = useState<ArtifactContent | null>(null);
   const [history, setHistory] = useState<FileHistory | null>(null);
   useEffect(() => {
@@ -204,10 +258,11 @@ function ArtifactInspector({
     api.fileHistory(runId, version.path).then(setHistory).catch(() => {});
   }, [version.artifact_version_id, version.content_hash, version.path, runId]);
 
-  let preview: React.ReactNode = <span className="text-zinc-400">loading…</span>;
-  if (!version.content_hash) preview = <span className="text-zinc-500">Deleted (tombstone version).</span>;
+  let body: React.ReactNode = <span className="text-zinc-400">loading…</span>;
+  let firstLine: string | undefined;
+  if (!version.content_hash) body = <span className="text-zinc-500">Deleted (tombstone version).</span>;
   else if (content && !content.is_text)
-    preview = (
+    body = (
       <span className="text-zinc-500">
         Binary content ({version.media_type}).{" "}
         <a className="underline" href={api.artifactContentUrl(version.artifact_version_id)} target="_blank" rel="noreferrer">
@@ -224,7 +279,8 @@ function ArtifactInspector({
         /* show raw */
       }
     }
-    preview = (
+    firstLine = preview(content.text, 70);
+    body = (
       <>
         <pre className="code scroll-thin max-h-80 overflow-auto rounded border border-zinc-200 bg-zinc-50 p-2">{text}</pre>
         {content.truncated && <div className="text-[11px] text-zinc-500">truncated preview</div>}
@@ -232,53 +288,56 @@ function ArtifactInspector({
     );
   }
 
+  const origin = version.produced_by_event_id ? (
+    <>
+      written by{" "}
+      <button className="font-medium text-zinc-700 underline" onClick={() => onNavigate(version.produced_by_event_id!)}>
+        {label(version.produced_by_event_id)}
+      </button>
+    </>
+  ) : version.change_type === "baseline" ? (
+    "already in the workspace when the run started"
+  ) : version.change_type === "restored" ? (
+    <>
+      restored from a checkpoint
+      {version.restored_from_version_id && (
+        <>
+          {" "}
+          (
+          <button className="underline" onClick={() => onNavigate(version.restored_from_version_id!)}>
+            original in parent run
+          </button>
+          )
+        </>
+      )}
+    </>
+  ) : (
+    "changed outside any traced step"
+  );
+
   return (
     <>
-      <Section title="Artifact version">
+      <div className="border-b border-zinc-100 px-4 pb-3 pt-1">
         <div className="flex items-center gap-2">
           <span className="text-amber-600">▤</span>
-          <span className="font-mono text-[13px] font-semibold">{version.path}</span>
-          <span className="ml-auto rounded bg-zinc-100 px-1.5 py-0.5 text-[11px]">{version.change_type}</span>
+          <span className="min-w-0 truncate font-mono text-[14px] font-semibold">{version.path}</span>
+          <span className="ml-auto shrink-0 rounded bg-zinc-100 px-1.5 py-0.5 text-[11px]">{version.change_type}</span>
         </div>
-        <div className="mt-1.5 grid grid-cols-[96px_1fr] gap-y-0.5 text-[11.5px]">
-          <span className="text-zinc-500">produced by</span>
-          {version.produced_by_event_id ? (
-            <button className="text-left font-mono text-[11px] underline" onClick={() => onNavigate(version.produced_by_event_id!)}>
-              {shortId(version.produced_by_event_id)}
-            </button>
-          ) : (
-            <span className="text-zinc-500">
-              {version.change_type === "baseline"
-                ? "pre-existing (baseline)"
-                : version.change_type === "restored"
-                  ? "restored from checkpoint"
-                  : "unattributed change"}
-            </span>
-          )}
-          {version.restored_from_version_id && (
-            <>
-              <span className="text-zinc-500">restored from</span>
-              <button
-                className="text-left font-mono text-[11px] underline"
-                onClick={() => onNavigate(version.restored_from_version_id!, undefined)}
-              >
-                {shortId(version.restored_from_version_id)} (parent run)
-              </button>
-            </>
-          )}
-          <span className="text-zinc-500">size</span>
-          <span>{formatBytes(version.size_bytes)}</span>
-          <span className="text-zinc-500">media type</span>
-          <span>{version.media_type}</span>
-          <span className="text-zinc-500">sha256</span>
-          <Mono title={version.content_hash ?? ""}>{version.content_hash ? version.content_hash.slice(0, 16) + "…" : "—"}</Mono>
-          <span className="text-zinc-500">version id</span>
-          <Mono>{version.artifact_version_id}</Mono>
+        <div className="mt-1 text-[11.5px] text-zinc-500">
+          {origin} · {formatBytes(version.size_bytes)}
         </div>
+      </div>
+      <Section title="Content" collapsible defaultOpen={false} id="artifact.content" summary={firstLine}>
+        {body}
       </Section>
       {sliceControls}
-      <Section title="Content">{preview}</Section>
-      <Section title="File history (this branch's lineage)">
+      <Section
+        title="Versions of this file"
+        collapsible
+        defaultOpen={false}
+        id="artifact.history"
+        summary={history ? `${history.versions.length}` : undefined}
+      >
         {!history && <span className="text-zinc-400">loading…</span>}
         {history?.versions.map(({ version: v, producer_name, producer_sequence_number }) => (
           <button
@@ -297,6 +356,18 @@ function ArtifactInspector({
           </button>
         ))}
       </Section>
+      <Section title="Details" collapsible defaultOpen={false} id="artifact.details">
+        <div className="grid grid-cols-[96px_1fr] gap-y-0.5 text-[11.5px]">
+          <Row label="media type">{version.media_type}</Row>
+          <Row label="size">{formatBytes(version.size_bytes)}</Row>
+          <Row label="sha256">
+            <Mono>{version.content_hash ?? "—"}</Mono>
+          </Row>
+          <Row label="version id">
+            <Mono>{version.artifact_version_id}</Mono>
+          </Row>
+        </div>
+      </Section>
     </>
   );
 }
@@ -305,37 +376,24 @@ function RunOverview({
   summary,
   checkpoints,
   onNavigate,
-  forkPanel,
 }: {
   summary: RunSummary;
   checkpoints: CheckpointSummary[];
   onNavigate: Navigate;
-  forkPanel?: (checkpoint: CheckpointSummary) => React.ReactNode;
 }) {
   const run = summary.run;
   return (
     <>
-      <Section title="Run">
-        <div className="text-[12.5px] leading-snug">{run.task}</div>
+      <div className="border-b border-zinc-100 px-4 pb-3 pt-1">
+        <div className="text-[15px] font-semibold">Run overview</div>
+        <div className="mt-1 text-[12.5px] leading-snug text-zinc-700">{run.task}</div>
         {run.instruction && (
           <div className="mt-2 rounded border border-indigo-200 bg-indigo-50 p-2 text-[12px] text-indigo-900">
             <div className="mb-0.5 text-[10.5px] font-semibold uppercase tracking-wider text-indigo-500">Revised instruction</div>
             {run.instruction}
           </div>
         )}
-        <div className="mt-1.5 grid grid-cols-[96px_1fr] gap-y-0.5 text-[11.5px]">
-          <span className="text-zinc-500">run id</span>
-          <Mono>{run.run_id}</Mono>
-          <span className="text-zinc-500">workspace</span>
-          <Mono title={run.workspace_path}>{run.workspace_path}</Mono>
-          <span className="text-zinc-500">events</span>
-          <span>{summary.event_count}</span>
-          <span className="text-zinc-500">artifact versions</span>
-          <span>{summary.artifact_version_count}</span>
-          <span className="text-zinc-500">adapter</span>
-          <span>{run.adapter_name ?? "none (not resumable)"}</span>
-        </div>
-      </Section>
+      </div>
       <Section title="Validations">
         {summary.validations.length === 0 && <span className="text-zinc-400">none recorded</span>}
         {summary.validations.map((v) => (
@@ -350,36 +408,54 @@ function RunOverview({
               <span className="font-medium">{v.name}</span>
               <StatusBadge status={v.status} label={v.status === "failed" ? "failed" : "passed"} />
             </div>
-            <pre className="code mt-1 text-zinc-700">{JSON.stringify(v.outputs, null, 2)}</pre>
-            {v.status === "failed" && <div className="mt-1 text-[11px] text-red-700">Inspect → trace its upstream dependencies</div>}
+            <div className="mt-1 truncate font-mono text-[11px] text-zinc-600">{preview(v.outputs, 90)}</div>
+            {v.status === "failed" && <div className="mt-1 text-[11px] text-red-700">Open it, then trace its upstream dependencies →</div>}
           </button>
         ))}
       </Section>
-      <Section title="Final artifacts">
+      <Section
+        title="Final files"
+        collapsible
+        defaultOpen={false}
+        id="run.files"
+        summary={`${summary.final_artifacts.length}`}
+      >
         {summary.final_artifacts.map((a) => (
           <ArtifactChip key={a.artifact_version_id} a={a} onNavigate={onNavigate} />
         ))}
       </Section>
-      <Section title={`Checkpoints (${checkpoints.length})`}>
+      <Section title="Checkpoints" collapsible defaultOpen={false} id="run.checkpoints" summary={`${checkpoints.length}`}>
         {checkpoints.map((c) => (
-          <div key={c.checkpoint_id} className="mb-1">
-            <button
-              onClick={() => onNavigate(c.boundary_event_id)}
-              className="flex w-full items-center gap-2 rounded px-1 py-0.5 text-left text-[11.5px] hover:bg-zinc-100"
-            >
-              <span className="text-indigo-500">⚑</span>
-              <span>
-                {c.position} #{c.sequence_number} {c.boundary_event_name}
-              </span>
-              <span className="ml-auto">
-                <Mono>{shortId(c.checkpoint_id)}</Mono>
-              </span>
-            </button>
-          </div>
+          <button
+            key={c.checkpoint_id}
+            onClick={() => onNavigate(c.boundary_event_id)}
+            className="flex w-full items-center gap-2 rounded px-1 py-0.5 text-left text-[11.5px] hover:bg-zinc-100"
+          >
+            <span className="text-indigo-500">⚑</span>
+            <span>
+              {c.position} #{c.sequence_number} {c.boundary_event_name}
+            </span>
+            <span className="ml-auto">
+              <Mono>{shortId(c.checkpoint_id)}</Mono>
+            </span>
+          </button>
         ))}
-        {forkPanel && checkpoints.length > 0 && (
-          <div className="text-[11px] text-zinc-500">Select a ⚑ event to fork from its checkpoint.</div>
+        {checkpoints.length > 0 && (
+          <div className="mt-1 text-[11px] text-zinc-500">Open a step with ⚑ to restore and fork from its checkpoint.</div>
         )}
+      </Section>
+      <Section title="Details" collapsible defaultOpen={false} id="run.details">
+        <div className="grid grid-cols-[110px_1fr] gap-y-0.5 text-[11.5px]">
+          <Row label="run id">
+            <Mono>{run.run_id}</Mono>
+          </Row>
+          <Row label="workspace">
+            <Mono>{run.workspace_path}</Mono>
+          </Row>
+          <Row label="events">{summary.event_count}</Row>
+          <Row label="file versions">{summary.artifact_version_count}</Row>
+          <Row label="adapter">{run.adapter_name ?? "none (not resumable)"}</Row>
+        </div>
       </Section>
     </>
   );
@@ -390,7 +466,10 @@ export default function Inspector({
   summary,
   nodeId,
   checkpoints,
+  events,
   onNavigate,
+  onClose,
+  onShowOverview,
   refreshKey,
   sliceControls,
   forkPanel,
@@ -399,7 +478,10 @@ export default function Inspector({
   summary: RunSummary | null;
   nodeId: string | null;
   checkpoints: CheckpointSummary[];
+  events: TraceEvent[];
   onNavigate: Navigate;
+  onClose: () => void;
+  onShowOverview: () => void;
   refreshKey: number;
   sliceControls?: React.ReactNode;
   forkPanel?: (checkpoint: CheckpointSummary) => React.ReactNode;
@@ -407,6 +489,7 @@ export default function Inspector({
   const [eventDetail, setEventDetail] = useState<EventDetail | null>(null);
   const [artifact, setArtifact] = useState<ArtifactVersion | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const eventsById = new Map(events.map((e) => [e.event_id, e]));
 
   useEffect(() => {
     setError(null);
@@ -429,29 +512,43 @@ export default function Inspector({
 
   return (
     <aside className="scroll-thin flex w-[400px] shrink-0 flex-col overflow-y-auto border-l border-zinc-200 bg-white">
-      <div className="sticky top-0 z-10 flex h-8 shrink-0 items-center justify-between border-b border-zinc-200 bg-white px-3">
-        <span className="text-[10.5px] font-semibold uppercase tracking-wider text-zinc-500">Inspector</span>
-        {nodeId && (
-          <button className="text-[11px] text-zinc-500 hover:text-zinc-900" onClick={() => onNavigate("")}>
-            run overview
+      <div className="sticky top-0 z-10 flex h-9 shrink-0 items-center justify-between bg-white px-4">
+        {nodeId ? (
+          <button className="text-[11.5px] text-zinc-500 hover:text-zinc-900" onClick={onShowOverview}>
+            ← Run overview
           </button>
+        ) : (
+          <span />
         )}
+        <button
+          className="rounded px-1.5 text-[16px] leading-none text-zinc-400 hover:bg-zinc-100 hover:text-zinc-900"
+          onClick={onClose}
+          title="Close (Esc)"
+          aria-label="Close inspector"
+        >
+          ×
+        </button>
       </div>
       {error && <div className="m-3 rounded border border-red-200 bg-red-50 p-2 text-red-700">{error}</div>}
-      {!nodeId && summary && (
-        <RunOverview summary={summary} checkpoints={checkpoints} onNavigate={onNavigate} forkPanel={forkPanel} />
-      )}
+      {!nodeId && summary && <RunOverview summary={summary} checkpoints={checkpoints} onNavigate={onNavigate} />}
       {nodeId && eventDetail && eventDetail.event.event_id === nodeId && (
         <EventInspector
           detail={eventDetail}
           checkpoints={checkpoints}
+          eventsById={eventsById}
           onNavigate={onNavigate}
           sliceControls={sliceControls}
           forkPanel={forkPanel}
         />
       )}
       {nodeId && artifact && artifact.artifact_version_id === nodeId && (
-        <ArtifactInspector version={artifact} runId={runId} onNavigate={onNavigate} sliceControls={sliceControls} />
+        <ArtifactInspector
+          version={artifact}
+          runId={runId}
+          eventsById={eventsById}
+          onNavigate={onNavigate}
+          sliceControls={sliceControls}
+        />
       )}
     </aside>
   );

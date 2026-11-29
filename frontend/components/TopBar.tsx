@@ -3,6 +3,14 @@
 import type { Run, RunSummary } from "@/lib/types";
 import { Button, StatusBadge, shortId } from "./ui";
 
+function startedLabel(iso: string): string {
+  const d = new Date(iso);
+  const time = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  return d.toDateString() === new Date().toDateString()
+    ? time
+    : `${d.toLocaleDateString([], { month: "short", day: "numeric" })} ${time}`;
+}
+
 function orderRuns(runs: Run[]): { run: Run; depth: number }[] {
   const children = new Map<string, Run[]>();
   const ids = new Set(runs.map((r) => r.run_id));
@@ -29,6 +37,9 @@ export default function TopBar({
   summary,
   onSelectRun,
   onStartDemo,
+  onShowRunInfo,
+  onOpenNode,
+  runInfoOpen,
   busy,
 }: {
   runs: Run[];
@@ -36,11 +47,14 @@ export default function TopBar({
   summary: RunSummary | null;
   onSelectRun: (runId: string) => void;
   onStartDemo: () => void;
+  onShowRunInfo: () => void;
+  onOpenNode: (nodeId: string) => void;
+  runInfoOpen: boolean;
   busy: boolean;
 }) {
   const run = summary?.run;
   const validations = summary?.validations ?? [];
-  const failedValidation = validations.some((v) => v.status === "failed");
+  const failedValidation = validations.find((v) => v.status === "failed");
   return (
     <header className="flex h-11 shrink-0 items-center gap-3 border-b border-zinc-200 bg-white px-3">
       <div className="flex items-baseline gap-2">
@@ -59,17 +73,24 @@ export default function TopBar({
           <option key={r.run_id} value={r.run_id}>
             {"  ".repeat(depth)}
             {depth > 0 ? "↳ fork " : ""}
-            {shortId(r.run_id)} · {new Date(r.started_at).toLocaleTimeString()} · {r.status}
+            {shortId(r.run_id)} · {startedLabel(r.started_at)} · {r.status}
           </option>
         ))}
       </select>
 
-      {run && <StatusBadge status={run.status} label={`run ${run.status}`} />}
+      {run && run.status !== "completed" && <StatusBadge status={run.status} label={`run ${run.status}`} />}
       {validations.length > 0 && (
-        <StatusBadge
-          status={failedValidation ? "failed" : "succeeded"}
-          label={failedValidation ? "validation failed" : "validation passed"}
-        />
+        <button
+          type="button"
+          title="Open the validation step"
+          onClick={() => onOpenNode((failedValidation ?? validations[0]).event_id)}
+          className="rounded transition-opacity hover:opacity-80"
+        >
+          <StatusBadge
+            status={failedValidation ? "failed" : "succeeded"}
+            label={failedValidation ? "validation failed →" : "validation passed"}
+          />
+        </button>
       )}
 
       {run && (
@@ -99,7 +120,12 @@ export default function TopBar({
         </div>
       )}
 
-      <div className="ml-auto">
+      <div className="ml-auto flex items-center gap-1.5">
+        {run && (
+          <Button variant={runInfoOpen ? "primary" : "default"} onClick={onShowRunInfo} title="Task, validations, files and checkpoints">
+            Run info
+          </Button>
+        )}
         <Button onClick={onStartDemo} disabled={busy} title="Run the bundled deterministic faulty agent">
           {busy ? "Running…" : "Run demo agent"}
         </Button>

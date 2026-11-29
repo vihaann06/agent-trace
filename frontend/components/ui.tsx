@@ -1,5 +1,6 @@
 "use client";
 
+import { useCallback, useState } from "react";
 import type { EventStatus, EventType } from "@/lib/types";
 
 export const TYPE_STYLE: Record<EventType, { label: string; cls: string }> = {
@@ -35,24 +36,99 @@ export function StatusBadge({ status, label }: { status: string; label?: string 
   return <span className={`rounded border px-1.5 py-0.5 text-[11px] font-medium ${cls}`}>{label ?? status}</span>;
 }
 
+// Which collapsible sections the user has opened, remembered across nodes and reloads so that
+// stepping through events keeps the same sections expanded.
+const DISCLOSURE_KEY = "agentrace.sections";
+let disclosureStore: Record<string, boolean> | null = null;
+
+function loadDisclosure(): Record<string, boolean> {
+  if (disclosureStore) return disclosureStore;
+  disclosureStore = {};
+  try {
+    disclosureStore = JSON.parse(window.localStorage.getItem(DISCLOSURE_KEY) ?? "{}") ?? {};
+  } catch {
+    /* storage unavailable: defaults only */
+  }
+  return disclosureStore!;
+}
+
+export function useDisclosure(id: string, defaultOpen: boolean): [boolean, () => void] {
+  const [open, setOpen] = useState(() => (typeof window === "undefined" ? defaultOpen : loadDisclosure()[id] ?? defaultOpen));
+  const toggle = useCallback(() => {
+    setOpen((o) => {
+      const store = loadDisclosure();
+      store[id] = !o;
+      try {
+        window.localStorage.setItem(DISCLOSURE_KEY, JSON.stringify(store));
+      } catch {
+        /* ignore */
+      }
+      return !o;
+    });
+  }, [id]);
+  return [open, toggle];
+}
+
+/**
+ * A titled block. With `collapsible`, the title becomes a disclosure toggle; while closed only the
+ * title and an optional one-line `summary` preview are shown. `id` keys the remembered state.
+ */
 export function Section({
   title,
   children,
   right,
+  collapsible = false,
+  defaultOpen = true,
+  summary,
+  id,
 }: {
   title: string;
   children: React.ReactNode;
   right?: React.ReactNode;
+  collapsible?: boolean;
+  defaultOpen?: boolean;
+  summary?: React.ReactNode;
+  id?: string;
 }) {
+  const [open, toggle] = useDisclosure(id ?? title, defaultOpen);
+  const isOpen = !collapsible || open;
   return (
-    <section className="border-b border-zinc-200 px-3 py-2.5">
-      <div className="mb-1.5 flex items-center justify-between">
-        <h3 className="text-[10.5px] font-semibold uppercase tracking-wider text-zinc-500">{title}</h3>
+    <section className="border-b border-zinc-100 px-4 py-2.5">
+      <div className="flex items-center justify-between gap-2">
+        {collapsible ? (
+          <button
+            type="button"
+            onClick={toggle}
+            aria-expanded={isOpen}
+            className="group flex min-w-0 flex-1 items-center gap-1.5 text-left"
+          >
+            <span
+              className={`inline-block w-3 text-[9px] text-zinc-400 transition-transform group-hover:text-zinc-700 ${isOpen ? "rotate-90" : ""}`}
+            >
+              ▶
+            </span>
+            <h3 className="shrink-0 text-[10.5px] font-semibold uppercase tracking-wider text-zinc-500 group-hover:text-zinc-800">
+              {title}
+            </h3>
+            {!isOpen && summary !== undefined && summary !== null && (
+              <span className="min-w-0 truncate font-mono text-[11px] text-zinc-400">{summary}</span>
+            )}
+          </button>
+        ) : (
+          <h3 className="text-[10.5px] font-semibold uppercase tracking-wider text-zinc-500">{title}</h3>
+        )}
         {right}
       </div>
-      {children}
+      {isOpen && <div className="mt-1.5">{children}</div>}
     </section>
   );
+}
+
+/** One-line preview of a JSON-ish value for collapsed sections. */
+export function preview(value: unknown, max = 80): string {
+  if (value === null || value === undefined) return "—";
+  const text = (typeof value === "string" ? value : JSON.stringify(value)).replace(/\s+/g, " ").trim();
+  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
 }
 
 export function Json({ value }: { value: unknown }) {

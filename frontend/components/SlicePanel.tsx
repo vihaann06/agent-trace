@@ -37,7 +37,7 @@ export default function SlicePanel({
   }
   return (
     <Section
-      title="Dependencies"
+      title="Trace dependencies"
       right={
         slice && (
           <button className="text-[11px] text-zinc-500 hover:text-zinc-900" onClick={onClear}>
@@ -47,12 +47,13 @@ export default function SlicePanel({
       }
     >
       <div className="flex flex-wrap items-center gap-1.5">
-        <Button onClick={() => onTraverse("upstream")} disabled={!canTraverse || loading} title="What this node depends on">
-          ↑ Upstream
+        <Button onClick={() => onTraverse("upstream")} disabled={!canTraverse || loading} title="Highlight everything this depends on">
+          ↑ What led here
         </Button>
-        <Button onClick={() => onTraverse("downstream")} disabled={!canTraverse || loading} title="What depends on this node">
-          ↓ Downstream
+        <Button onClick={() => onTraverse("downstream")} disabled={!canTraverse || loading} title="Highlight everything that depends on this">
+          ↓ What it affected
         </Button>
+        {slice && (
         <select
           className="h-[26px] rounded border border-zinc-300 bg-white px-1 text-[11.5px]"
           value={preset}
@@ -65,12 +66,13 @@ export default function SlicePanel({
             </option>
           ))}
         </select>
+        )}
       </div>
       {slice && (
         <div className="mt-2">
           <div className="mb-1 text-[11px] text-zinc-500">
             {slice.direction} slice of <span className="font-mono">{slice.nodes.find((n) => n.node_id === slice.root_id)?.label}</span>{" "}
-            · {slice.nodes.length} nodes · {slice.edges.length} edges
+            · {slice.nodes.length} node{slice.nodes.length === 1 ? "" : "s"} · {slice.edges.length} edge{slice.edges.length === 1 ? "" : "s"}
             {slice.truncated && <span className="ml-1 text-amber-700">(truncated)</span>}
           </div>
           <div className="scroll-thin max-h-64 overflow-y-auto rounded border border-zinc-200">
