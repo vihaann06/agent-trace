@@ -20,7 +20,7 @@ from fastapi.responses import JSONResponse
 import agentrace.demo  # noqa: F401  (registers the demo agent adapter for forks)
 from agentrace import __version__
 from agentrace.core.artifacts import UnsafePathError
-from agentrace.core.errors import AgenTraceError, InvalidRequestError, NotFoundError
+from agentrace.core.errors import AgenTraceError, ConflictError, InvalidRequestError, NotFoundError
 from agentrace.core.queries import TraceQueries
 from agentrace.server.routes import router
 from agentrace.storage.home import Store
@@ -66,6 +66,10 @@ def create_app(home: str | Path | None = None, store: Store | None = None) -> Fa
     @app.exception_handler(InvalidRequestError)
     async def _invalid(_: Request, exc: InvalidRequestError):
         return _error(400, exc.code, str(exc))
+
+    @app.exception_handler(ConflictError)
+    async def _conflict(_: Request, exc: ConflictError):
+        return _error(409, exc.code, str(exc))
 
     @app.exception_handler(UnsafePathError)
     async def _unsafe(_: Request, exc: UnsafePathError):

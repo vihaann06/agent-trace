@@ -25,6 +25,7 @@ def _snapshot(store: Store, run_id: str) -> dict:
     run = store.db.get_run(run_id)
     events = store.db.list_events(run_id)
     last = events[-1] if events else None
+    pending = len(store.db.list_controls(run_id, pending_only=True))
     return {
         "run_id": run_id,
         "run_status": run.status.value if run else None,
@@ -32,6 +33,7 @@ def _snapshot(store: Store, run_id: str) -> dict:
         "last_sequence_number": last.sequence_number if last else None,
         "last_event_status": last.status.value if last else None,
         "running_events": sum(1 for e in events if e.status.value == "running"),
+        "pending_controls": pending,
     }
 
 

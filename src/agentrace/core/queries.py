@@ -77,6 +77,13 @@ class RunGraph(BaseModel):
     edges: list[Edge]
 
 
+class RunListItem(BaseModel):
+    run: Run
+    event_count: int
+    validation: Literal["passed", "failed"] | None  # failed if any validation failed
+    pending_controls: int
+
+
 class EventSummary(BaseModel):
     event_id: str
     sequence_number: int
@@ -207,6 +214,19 @@ class TraceQueries:
 
     def list_runs(self, project_id: str | None = None) -> list[Run]:
         return self.db.list_runs(project_id)
+
+    def list_run_items(self) -> list[RunListItem]:
+        """All runs with their event count, validation outcome and queued controls."""
+        stats = self.db.run_stats()
+        items = []
+        for run in self.db.list_runs():
+            s = stats.get(run.run_id, {"events": 0, "validations": 0, "failed_validations": 0})
+            validation = None
+            if s["validations"]:
+                validation = "failed" if s["failed_validations"] else "passed"
+            pending = len(self.db.list_controls(run.run_id, pending_only=True)) if run.status.value == "running" else 0
+            items.append(RunListItem(run=run, event_count=s["events"], validation=validation, pending_controls=pending))
+        return items
 
     def get_event_record(self, event_id: str) -> Event:
         ev = self.db.get_event(event_id)

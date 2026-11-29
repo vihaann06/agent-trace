@@ -8,6 +8,8 @@ from fastapi import APIRouter, Query, Request
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel
 
+from agentrace.core import controls
+from agentrace.core.launchers import LauncherInfo, get_launcher, list_launchers
 from agentrace.core.queries import (
     ArtifactContent,
     CheckpointSummary,
@@ -17,11 +19,13 @@ from agentrace.core.queries import (
     EventSummary,
     FileHistory,
     RunGraph,
+    RunListItem,
     RunSummary,
     TraceQueries,
 )
-from agentrace.core.replay import ForkResult, fork_from_checkpoint, registered_adapters
-from agentrace.models import ArtifactVersion, Checkpoint, Event, Run
+from agentrace.core.replay import ForkResult, check_forkable, fork_from_checkpoint, registered_adapters
+from agentrace.models import ArtifactVersion, Checkpoint, Event, Run, RunControl, RunStatus, new_id
+from agentrace.server.runner import start_in_background
 from agentrace.server.streaming import run_updates
 from agentrace.storage.home import Store
 
@@ -40,6 +44,11 @@ def _store(request: Request) -> Store:
 class ForkRequest(BaseModel):
     instruction: str | None = None
     adapter_name: str | None = None
+    background: bool = False  # return at once with status "running"; watch the run live
+
+
+class MessageRequest(BaseModel):
+    text: str
 
 
 class DemoRunResponse(BaseModel):
@@ -60,6 +69,12 @@ def health() -> dict:
 @router.get("/runs")
 def list_runs(request: Request, project_id: str | None = None) -> list[Run]:
     return _q(request).list_runs(project_id)
+
+
+@router.get("/runs/overview")
+def list_run_items(request: Request) -> list[RunListItem]:
+    """Runs with event counts, validation outcome and queued controls (for the runs panel)."""
+    return _q(request).list_run_items()
 
 
 @router.get("/runs/{run_id}")
@@ -120,6 +135,41 @@ async def stream_run(request: Request, run_id: str) -> StreamingResponse:
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
+
+
+# ------------------------------------------------------------ live control
+
+
+@router.get("/runs/{run_id}/controls")
+def list_controls(request: Request, run_id: str) -> list[RunControl]:
+    return controls.list_controls(_store(request), run_id)
+
+
+@router.post("/runs/{run_id}/messages")
+def send_message(request: Request, run_id: str, body: MessageRequest) -> RunControl:
+    """Queue a steering message; the agent receives it before its next model call."""
+    return controls.send_message(_store(request), run_id, body.text)
+
+
+@router.post("/runs/{run_id}/stop")
+def stop_run(request: Request, run_id: str) -> RunControl:
+    """Ask a running agent to stop at its next step (the current call finishes first)."""
+    return controls.request_stop(_store(request), run_id)
+
+
+@router.get("/launchers")
+def launchers() -> list[LauncherInfo]:
+    return list_launchers()
+
+
+@router.post("/launchers/{name}/runs")
+def launch(request: Request, name: str) -> DemoRunResponse:
+    """Start a registered agent in the background; returns once its run exists."""
+    launcher = get_launcher(name)
+    store = _store(request)
+    run_id = new_id("run")
+    start_in_background(store, run_id, lambda: launcher.start(store, run_id))
+    return DemoRunResponse(run_id=run_id)
 
 
 # -------------------------------------------------------------------- events
@@ -195,7 +245,19 @@ def get_checkpoint(request: Request, checkpoint_id: str) -> Checkpoint:
 
 @router.post("/checkpoints/{checkpoint_id}/fork")
 def fork_checkpoint(request: Request, checkpoint_id: str, body: ForkRequest) -> ForkResult:
-    """Restore the checkpoint into an isolated workspace and resume as a new branch."""
+    """Restore the checkpoint into an isolated workspace and resume as a new branch.
+
+    With ``background: true`` the branch runs in a thread and the response (status
+    ``running``) comes back as soon as the new run exists, so it can be watched live."""
+    store = _store(request)
+    if body.background:
+        checkpoint, parent, name, _ = check_forkable(store, checkpoint_id, body.adapter_name)
+        run_id = new_id("run")
+        start_in_background(store, run_id, lambda: fork_from_checkpoint(
+            store, checkpoint_id, body.instruction, adapter_name=name, run_id=run_id))
+        return ForkResult(run_id=run_id, parent_run_id=parent.run_id, checkpoint_id=checkpoint_id,
+                          workspace_path=str(store.workspaces_dir / run_id), instruction=body.instruction,
+                          status=RunStatus.RUNNING)
     with _fork_lock:
         return fork_from_checkpoint(
             _store(request), checkpoint_id, body.instruction, adapter_name=body.adapter_name
