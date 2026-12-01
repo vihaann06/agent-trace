@@ -40,6 +40,10 @@ Recording semantics
   ``RunStopped`` at the next top-level traced step; ``trace.run`` absorbs it and
   marks the run ``stopped``.
 
+* **Sinks.** Every record goes through one ``TraceSink`` (``agentrace.sdk.sinks``):
+  ``LocalSink`` writes to the local store, ``HttpSink`` sends to a remote server.
+  The tracer itself never touches storage.
+
 Only synchronous, single-threaded execution with one active run per tracer is
 supported in MVP 0.
 """
@@ -79,6 +83,7 @@ from agentrace.models import (
 )
 from agentrace.sdk.adapters import AgentAdapter
 from agentrace.sdk.serialize import to_jsonable
+from agentrace.sdk.sinks import BlobRef, LocalSink, TraceSink, default_sink
 from agentrace.storage.home import Store
 
 logger = logging.getLogger("agentrace")
@@ -109,7 +114,7 @@ class _EventFrame:
     event: Event
     track_workspace: bool
     start_state: dict[str, ArtifactVersion]
-    pending_reads: list[tuple[str, str]] = field(default_factory=list)
+    pending_reads: list[tuple[str, BlobRef]] = field(default_factory=list)  # (path, bytes read)
     declared_writes: set[str] = field(default_factory=set)
 
 
@@ -159,12 +164,17 @@ class AgenTrace:
         *,
         home: str | Path | None = None,
         store: Store | None = None,
+        sink: TraceSink | None = None,
         ignore: tuple[str, ...] | list[str] = (),
         checkpoints: bool = True,
     ):
+        """Records go to ``sink`` if given, else to the local ``store``, else to the
+        default sink for ``home`` (see ``agentrace.sdk.sinks.default_sink``)."""
+        if sink is not None and (store is not None or home is not None):
+            raise ValueError("pass either sink, or store/home, not both")
         self.project = project
         self.ws = Workspace(workspace, ignore)
-        self.store = store or Store.open(home)
+        self.sink: TraceSink = sink or (LocalSink(store) if store is not None else default_sink(home))
         self.checkpoints_enabled = checkpoints
         self._reset()
 
@@ -184,6 +194,13 @@ class AgenTrace:
     @property
     def workspace(self) -> Path:
         return self.ws.root
+
+    @property
+    def store(self) -> Store:
+        """The local store behind this tracer. Only exists when recording locally."""
+        if isinstance(self.sink, LocalSink):
+            return self.sink.store
+        raise RuntimeError(f"trace.store is only available with a LocalSink, not {type(self.sink).__name__}")
 
     @property
     def db(self):
@@ -230,7 +247,7 @@ class AgenTrace:
             workspace_path=str(self.workspace),
             adapter_name=adapter_name,
         )
-        self.db.insert_run(run)
+        self.sink.write_run(run)
         self._run = run
         self._adapter = adapter
         try:
@@ -288,7 +305,9 @@ class AgenTrace:
             )
             run.error = f"{type(error).__name__}: {error}" if error else None
             run.completed_at = utcnow()
-            self.db.save_run(run)
+            self.sink.write_run(run)
+            if not self.sink.flush():
+                logger.warning("AgenTrace: run %s was not fully delivered before timeout", run.run_id)
         except Exception:
             if error is None:
                 raise
@@ -320,7 +339,7 @@ class AgenTrace:
             restored_from_version_id=restored_from_version_id,
             created_at=utcnow(),
         )
-        self.db.insert_artifact_version(version)
+        self.sink.write_artifact_version(version)
         self._versions_by_path[path].append(version)
         if content_hash is None:
             self._state.pop(path, None)
@@ -328,9 +347,9 @@ class AgenTrace:
             self._state[path] = version
         return version
 
-    def _store_file(self, path: str) -> tuple[str, int] | None:
+    def _store_file(self, path: str) -> BlobRef | None:
         try:
-            return self.store.blobs.put_file(self.workspace / path)
+            return self.sink.put_blob(self.workspace / path)
         except (FileNotFoundError, IsADirectoryError):
             return None
 
@@ -347,7 +366,7 @@ class AgenTrace:
             metadata={"evidence": evidence.value, **metadata},
             created_at=utcnow(),
         )
-        self.db.insert_edge(edge)
+        self.sink.write_edge(edge)
         return edge
 
     def _record_baseline(
@@ -467,7 +486,7 @@ class AgenTrace:
             started_at=utcnow(),
         )
         self._seq += 1
-        self.db.insert_event(event)
+        self.sink.write_event(event)
 
         if self._last_event_id is not None:
             self._edge(self._last_event_id, event.event_id, EdgeType.SEQUENTIAL, Evidence.EVENT_ORDER)
@@ -533,7 +552,7 @@ class AgenTrace:
             event.status = status
             event.error = error
             event.completed_at = utcnow()
-            self.db.save_event(event)
+            self.sink.write_event(event)
             self._events.pop()
 
         agent = self._current_agent()
@@ -546,7 +565,7 @@ class AgenTrace:
     def _resolve_reads(self, frame: _EventFrame) -> None:
         event_id = frame.event.event_id
         linked: set[str] = set()
-        for path, content_hash in frame.pending_reads:
+        for path, (content_hash, size) in frame.pending_reads:
             source: ArtifactVersion | None = None
             start = frame.start_state.get(path)
             if start is not None and start.content_hash == content_hash:
@@ -564,7 +583,6 @@ class AgenTrace:
                 else:
                     # Content we never saw as a version (changed mid-event by something
                     # untracked). The blob was stored at read time; record it unattributed.
-                    size = len(self.store.blobs.get(content_hash))
                     current = self._state.get(path)
                     source = self._new_version(path, ChangeType.MODIFIED, None, content_hash, size)
                     if current is None:  # keep tracked state == actual workspace
@@ -609,7 +627,7 @@ class AgenTrace:
             workspace_manifest=WorkspaceManifest(entries=entries),
             created_at=utcnow(),
         )
-        self.db.insert_checkpoint(checkpoint)
+        self.sink.write_checkpoint(checkpoint)
         return checkpoint
 
     # ----------------------------------------------------------- public API
@@ -755,7 +773,7 @@ class AgenTrace:
         stored = self._store_file(rel)
         if stored is None:
             return None
-        self._events[-1].pending_reads.append((rel, stored[0]))
+        self._events[-1].pending_reads.append((rel, stored))
         return rel
 
     def record_write(self, path: str | Path) -> str | None:
@@ -770,17 +788,17 @@ class AgenTrace:
 
     def _raise_if_stop_requested(self) -> None:
         run = self._require_run()
-        stops = self.db.list_controls(run.run_id, pending_only=True, kind=ControlKind.STOP)
+        stops = self.sink.pending_controls(run.run_id, ControlKind.STOP)
         if stops:
             for control in stops:
-                self.db.mark_control_delivered(control.control_id, utcnow().isoformat(), None)
+                self.sink.mark_control_delivered(control.control_id, utcnow(), None)
             raise RunStopped(f"stop requested for run {run.run_id}")
 
     def stop_requested(self) -> bool:
         """True if a stop is pending (for agents that want to wind down on their own)."""
         if self._run is None:
             return False
-        return bool(self.db.list_controls(self._run.run_id, pending_only=True, kind=ControlKind.STOP))
+        return bool(self.sink.pending_controls(self._run.run_id, ControlKind.STOP))
 
     def take_steering(self) -> list[str]:
         """Collect steering messages queued for this run (oldest first).
@@ -792,14 +810,14 @@ class AgenTrace:
         if self._run is None or not self._agents:
             return []
         texts: list[str] = []
-        for control in self.db.list_controls(self._run.run_id, pending_only=True, kind=ControlKind.MESSAGE):
+        for control in self.sink.pending_controls(self._run.run_id, ControlKind.MESSAGE):
             frame = self._start_event(
                 EventType.USER_MESSAGE, "user",
                 {"text": control.text, "control_id": control.control_id, "queued_at": control.created_at},
                 track_workspace=False,
             )
             self._finish_event(frame, outputs={"delivered": True})
-            self.db.mark_control_delivered(control.control_id, utcnow().isoformat(), frame.event.event_id)
+            self.sink.mark_control_delivered(control.control_id, utcnow(), frame.event.event_id)
             self._agents[-1].pending_results.append((frame.event.event_id, EdgeType.STEERED))
             texts.append(control.text or "")
         return texts
