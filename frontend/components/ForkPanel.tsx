@@ -18,7 +18,11 @@ export default function ForkPanel({
   const [error, setError] = useState<string | null>(null);
 
   if (!checkpoint.resumable) {
-    return <div className="mt-1.5 text-[11px] text-zinc-500">Run has no registered agent adapter — not resumable.</div>;
+    return (
+      <div className="mt-1.5 text-[11px] text-zinc-500">
+        {checkpoint.not_resumable_reason ?? "This run is not resumable."}
+      </div>
+    );
   }
 
   const submit = async () => {

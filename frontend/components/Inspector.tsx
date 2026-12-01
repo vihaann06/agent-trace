@@ -491,6 +491,11 @@ function RunOverview({
           <Row label="events">{summary.event_count}</Row>
           <Row label="file versions">{summary.artifact_version_count}</Row>
           <Row label="adapter">{run.adapter_name ?? "none (not resumable)"}</Row>
+          {summary.remote && (
+            <Row label="sent by">
+              remote agent, key “{summary.remote.key_name}” <Mono>{summary.remote.key_id}</Mono>
+            </Row>
+          )}
         </div>
       </Section>
     </>

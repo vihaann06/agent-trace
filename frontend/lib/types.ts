@@ -109,6 +109,15 @@ export interface RunSummary {
   final_artifacts: ArtifactVersion[];
   checkpoint_count: number;
   child_run_ids: string[];
+  remote: RemoteSource | null;
+}
+
+/** How a run sent by a remote agent (with an API key) arrived; null for local runs. */
+export interface RemoteSource {
+  key_id: string;
+  key_name: string;
+  first_received_at: string;
+  last_received_at: string;
 }
 
 export interface EventDetail {
@@ -160,6 +169,7 @@ export interface CheckpointSummary {
   file_count: number;
   agent_state_keys: string[];
   resumable: boolean;
+  not_resumable_reason: string | null;
 }
 
 export interface NodeRef {
@@ -192,6 +202,7 @@ export interface RunListItem {
   event_count: number;
   validation: "passed" | "failed" | null;
   pending_controls: number;
+  remote: RemoteSource | null;
 }
 
 export interface RunControl {

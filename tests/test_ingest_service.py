@@ -190,3 +190,13 @@ def test_dashboard_api_marks_remote_runs_and_refuses_to_fork_them(store, tmp_pat
         assert r.status_code == 400 and "remote agent" in r.json()["error"]["message"]
         r = client.post(f"/checkpoints/{checkpoint.checkpoint_id}/fork", json={"instruction": "x", "background": True})
         assert r.status_code == 400
+
+
+def test_remote_checkpoints_say_why_they_are_not_resumable(store, key, tmp_path):
+    sink = record_demo(tmp_path)
+    apply_batch(store, key, sink.batches(10_000)[0])
+    q = TraceQueries(store)
+    (first, *_) = q.list_checkpoints(_run_id(sink))
+    assert first.resumable is False and "remote agent" in first.not_resumable_reason
+    local = q.list_checkpoints(run_demo(store))[0]
+    assert local.resumable is True and local.not_resumable_reason is None

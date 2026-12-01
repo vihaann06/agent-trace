@@ -173,6 +173,7 @@ class CheckpointSummary(BaseModel):
     file_count: int
     agent_state_keys: list[str]
     resumable: bool
+    not_resumable_reason: str | None = None  # why resumable is False, for display
 
 
 class ValidationSummary(BaseModel):
@@ -541,6 +542,12 @@ class TraceQueries:
 
     def list_checkpoints(self, run_id: str) -> list[CheckpointSummary]:
         run = self.get_run(run_id)
+        if self.db.get_run_source(run_id) is not None:
+            reason = "Sent by a remote agent. Forking remote runs is not supported yet."
+        elif run.adapter_name is None:
+            reason = "Run has no registered agent adapter, so it is not resumable."
+        else:
+            reason = None
         out = []
         for c in self.db.list_checkpoints(run_id):
             ev = self.db.get_event(c.boundary_event_id)
@@ -554,7 +561,8 @@ class TraceQueries:
                     sequence_number=c.sequence_number,
                     file_count=len(c.workspace_manifest.entries),
                     agent_state_keys=sorted(c.agent_state),
-                    resumable=run.adapter_name is not None,
+                    resumable=reason is None,
+                    not_resumable_reason=reason,
                 )
             )
         return out

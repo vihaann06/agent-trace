@@ -48,6 +48,14 @@ export default function TopBar({
               />
             </button>
           )}
+          {summary?.remote && (
+            <span
+              title={`Sent by a remote agent with the API key “${summary.remote.key_name}” (${summary.remote.key_id})`}
+              className="rounded bg-sky-50 px-1.5 py-0.5 text-[12px] font-medium text-sky-700"
+            >
+              remote · {summary.remote.key_name}
+            </span>
+          )}
           {run.parent_run_id && (
             <span className="flex items-center gap-1.5 text-[12px] text-zinc-500">
               <span className="rounded bg-indigo-50 px-1.5 py-0.5 font-medium text-indigo-700">fork</span>
