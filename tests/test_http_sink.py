@@ -196,3 +196,28 @@ def test_env_vars_switch_the_default_sink(server, key, tmp_path, monkeypatch):
     monkeypatch.delenv("AGENTRACE_API_KEY")
     with pytest.raises(HttpSinkError, match="set both"):
         default_sink(home)
+
+
+def test_sync_command(server_store, key, tmp_path, monkeypatch, capsys):
+    from agentrace.cli import main
+
+    port = free_port()
+    url = f"http://127.0.0.1:{port}"
+    monkeypatch.setenv("AGENTRACE_API_URL", url)
+    monkeypatch.setenv("AGENTRACE_API_KEY", key)
+    home = str(tmp_path / "agent-home")
+
+    offline = make_sink(url, key, tmp_path)
+    run_id = run_remote_demo(offline, tmp_path)
+    offline.close(timeout=1)
+    assert main(["--home", home, "sync", "--timeout", "2"]) == 1  # still down
+    assert "cannot reach" in capsys.readouterr().err
+
+    with running_ingest_server(server_store, port=port):
+        assert main(["--home", home, "sync"]) == 0
+    out = capsys.readouterr().out
+    assert f"project {PROJECT!r}" in out and "everything is delivered" in out
+    assert server_store.db.get_run(run_id).status is RunStatus.COMPLETED
+
+    monkeypatch.delenv("AGENTRACE_API_URL")
+    assert main(["--home", home, "sync"]) == 1

@@ -122,6 +122,36 @@ def cmd_keys_revoke(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_sync(args: argparse.Namespace) -> int:
+    """For agent owners: check the connection and send runs saved while the server was unreachable."""
+    from agentrace.sdk.sinks import HttpSink, HttpSinkError
+
+    try:
+        sink = HttpSink.from_env(args.home)
+    except HttpSinkError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    try:
+        if sink.project is None:
+            print(f"cannot reach {sink.url} right now", file=sys.stderr)
+        else:
+            print(f"connected to {sink.url} (project {sink.project!r})")
+        pending = sink.stats()
+        print(f"saved and not yet sent: {pending.spooled_files} batch file(s), "
+              f"{pending.blobs_to_upload} file content(s)")
+        delivered = sink.flush(timeout=args.timeout)
+    finally:
+        sink.close(timeout=0)
+    stats = sink.stats()
+    if stats.dropped:
+        print(f"the server refused {stats.dropped} record(s); see the log above")
+    if delivered:
+        print("everything is delivered")
+        return 0
+    print(f"not everything was delivered; it stays saved in {sink.spool_dir}", file=sys.stderr)
+    return 1
+
+
 def cmd_diagnose(args: argparse.Namespace) -> int:
     from agentrace.debugger.agent import main as diagnose_main
 
@@ -169,6 +199,11 @@ def build_parser() -> argparse.ArgumentParser:
     kr = keys_sub.add_parser("revoke", help="revoke a key by id (key_…) or by the full key")
     kr.add_argument("key_id")
     kr.set_defaults(func=cmd_keys_revoke)
+
+    sync = sub.add_parser("sync", help="send runs saved while the remote server was unreachable "
+                                       "(uses AGENTRACE_API_URL / AGENTRACE_API_KEY)")
+    sync.add_argument("--timeout", type=float, default=120.0, help="seconds to keep trying (default: 120)")
+    sync.set_defaults(func=cmd_sync)
 
     diag = sub.add_parser("diagnose", help="diagnose a failed run with the debugging agent")
     diag.add_argument("run_id")
