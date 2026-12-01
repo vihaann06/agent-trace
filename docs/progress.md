@@ -129,7 +129,13 @@ Phase 1 and 2 of letting other people's agents send runs to this server. The tag
   - Remote agents reach the server over Tailscale.
   - The spool is kept per server URL, not per key, so a replacement key can deliver what a revoked one left behind.
   - The end-of-run flush gives up immediately when the server is unreachable, so the agent is never held up.
-- **Tests:** 146 passed, 1 skipped. The remote tests run the demo agent against a live localhost ingest server: full runs, steering and stop from the dashboard side, an outage followed by later delivery, key revocation, project mismatch, rejected-record isolation, and `agentrace serve` starting both listeners and stopping them with one Ctrl+C.
+- **Independent review** found 4 real bugs, now fixed, each with a regression test:
+  - **Security:** a key could take over another run's event by reusing its id.
+  - **Ordering on close:** on close, records could be replayed before the run they belong to, and were then silently dropped.
+  - **Cross-project replay:** another project's key on the same machine replayed, and so dropped, saved runs.
+  - **Flush after a blip:** `flush` gave up after a single network blip.
+  Accepted and documented rather than fixed: cross-project ids in a key's own records (for example misleading lineage), no rate limiting, and spool file order relying on the wall clock.
+- **Tests:** 155 passed, 1 skipped (146 before the review fixes). The remote tests run the demo agent against a live localhost ingest server: full runs, steering and stop from the dashboard side, an outage followed by later delivery, key revocation, project mismatch, rejected-record isolation, and `agentrace serve` starting both listeners and stopping them with one Ctrl+C.
 - **Manual check:** a remote agent ran as a separate process with its own data directory. It was steered through the dashboard API and passed validation ($2191.19). The run was marked remote, forking was refused, and the agent's machine was left with an empty spool.
 - **Open:**
   - forking and launching remote runs (phase 3: a worker on the agent's machine);
