@@ -29,7 +29,17 @@ from typing import Any, Iterable, Iterator, TypeVar
 
 from pydantic import BaseModel
 
-from agentrace.models import ArtifactVersion, Checkpoint, ControlKind, Edge, Event, Run, RunControl
+from agentrace.models import (
+    ApiKey,
+    ArtifactVersion,
+    Checkpoint,
+    ControlKind,
+    Edge,
+    Event,
+    Run,
+    RunControl,
+    RunSource,
+)
 
 T = TypeVar("T", bound=BaseModel)
 
@@ -113,6 +123,21 @@ CREATE TABLE IF NOT EXISTS run_controls (
     delivered_event_id TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_controls_run ON run_controls(run_id, delivered_at);
+CREATE TABLE IF NOT EXISTS api_keys (
+    key_id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    secret_hash TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    last_used_at TEXT,
+    revoked_at TEXT
+);
+CREATE TABLE IF NOT EXISTS run_sources (
+    run_id TEXT PRIMARY KEY REFERENCES runs(run_id),
+    key_id TEXT NOT NULL REFERENCES api_keys(key_id),
+    first_received_at TEXT NOT NULL,
+    last_received_at TEXT NOT NULL
+);
 """
 
 _JSON_COLUMNS = {"inputs", "outputs", "metadata", "agent_state", "workspace_manifest"}
@@ -430,3 +455,41 @@ class Database:
         return self._query_models(
             Checkpoint, "SELECT * FROM checkpoints WHERE boundary_event_id = ?", (event_id,)
         )
+
+    # ----------------------------------------------------------------- api keys
+
+    def insert_api_key(self, key: ApiKey) -> None:
+        self._insert("api_keys", self._to_row(key))
+
+    def get_api_key(self, key_id: str) -> ApiKey | None:
+        rows = self._query("SELECT * FROM api_keys WHERE key_id = ?", (key_id,))
+        return self._from_row(ApiKey, rows[0] if rows else None)
+
+    def list_api_keys(self, include_revoked: bool = False) -> list[ApiKey]:
+        where = "" if include_revoked else "WHERE revoked_at IS NULL"
+        return self._query_models(ApiKey, f"SELECT * FROM api_keys {where} ORDER BY created_at")
+
+    def set_api_key_used(self, key_id: str, used_at: str) -> None:
+        self._update("api_keys", "key_id", key_id, {"last_used_at": used_at})
+
+    def revoke_api_key(self, key_id: str, revoked_at: str) -> None:
+        self._update("api_keys", "key_id", key_id, {"revoked_at": revoked_at})
+
+    # -------------------------------------------------------------- run sources
+
+    def get_run_source(self, run_id: str) -> RunSource | None:
+        rows = self._query("SELECT * FROM run_sources WHERE run_id = ?", (run_id,))
+        return self._from_row(RunSource, rows[0] if rows else None)
+
+    def list_run_sources(self) -> dict[str, RunSource]:
+        return {s.run_id: s for s in self._query_models(RunSource, "SELECT * FROM run_sources")}
+
+    def touch_run_source(self, run_id: str, key_id: str, received_at: str) -> None:
+        """Record that ``key_id`` sent data for ``run_id`` (the first key to do so is kept)."""
+        with self._lock:
+            self._conn.execute(
+                "INSERT INTO run_sources (run_id, key_id, first_received_at, last_received_at) "
+                "VALUES (?, ?, ?, ?) ON CONFLICT(run_id) DO UPDATE SET last_received_at = excluded.last_received_at",
+                (run_id, key_id, received_at, received_at),
+            )
+            self._commit()

@@ -78,6 +78,47 @@ def cmd_serve(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_keys_create(args: argparse.Namespace) -> int:
+    from agentrace.core.keys import create_key
+
+    created = create_key(Store.open(args.home), args.project, args.name or "")
+    print(f"Created API key {created.key.key_id} for project {created.key.project_id!r}.\n")
+    print(f"  AGENTRACE_API_KEY={created.secret}\n")
+    print("This is the only time the full key is shown; it is stored as a hash.")
+    print("Give it to the agent's owner with your ingest URL (see `agentrace serve --ingest-host`):")
+    print("  AGENTRACE_API_URL=http://<your-tailscale-ip>:8001")
+    return 0
+
+
+def cmd_keys_list(args: argparse.Namespace) -> int:
+    from agentrace.core.keys import list_keys
+
+    keys = list_keys(Store.open(args.home), include_revoked=args.all)
+    if not keys:
+        print("no API keys" + ("" if args.all else " (use --all to include revoked keys)"))
+        return 0
+    fmt = "{:<22} {:<24} {:<20} {:<17} {:<17} {}"
+    print(fmt.format("KEY ID", "PROJECT", "NAME", "CREATED", "LAST USED", "STATUS"))
+    for k in keys:
+        when = lambda t: f"{t:%Y-%m-%d %H:%M}" if t else "never"  # noqa: E731
+        status = f"revoked {k.revoked_at:%Y-%m-%d}" if k.revoked_at else "active"
+        print(fmt.format(k.key_id, k.project_id[:24], k.name[:20], when(k.created_at), when(k.last_used_at), status))
+    return 0
+
+
+def cmd_keys_revoke(args: argparse.Namespace) -> int:
+    from agentrace.core.errors import NotFoundError
+    from agentrace.core.keys import revoke_key
+
+    try:
+        key = revoke_key(Store.open(args.home), args.key_id)
+    except NotFoundError as exc:
+        print(exc, file=sys.stderr)
+        return 1
+    print(f"revoked {key.key_id} (project {key.project_id!r}); agents using it are rejected from now on")
+    return 0
+
+
 def cmd_diagnose(args: argparse.Namespace) -> int:
     from agentrace.debugger.agent import main as diagnose_main
 
@@ -108,6 +149,19 @@ def build_parser() -> argparse.ArgumentParser:
     serve.add_argument("--host", default="127.0.0.1")
     serve.add_argument("--port", type=int, default=8000)
     serve.set_defaults(func=cmd_serve)
+
+    keys = sub.add_parser("keys", help="manage API keys for remote agents")
+    keys_sub = keys.add_subparsers(dest="keys_command", required=True)
+    kc = keys_sub.add_parser("create", help="create a key for one project (printed once)")
+    kc.add_argument("--project", required=True, help="the project the key may send runs to")
+    kc.add_argument("--name", default=None, help="a label, e.g. who the key is for")
+    kc.set_defaults(func=cmd_keys_create)
+    kl = keys_sub.add_parser("list", help="list keys (secrets are never shown)")
+    kl.add_argument("--all", action="store_true", help="include revoked keys")
+    kl.set_defaults(func=cmd_keys_list)
+    kr = keys_sub.add_parser("revoke", help="revoke a key by id (key_…) or by the full key")
+    kr.add_argument("key_id")
+    kr.set_defaults(func=cmd_keys_revoke)
 
     diag = sub.add_parser("diagnose", help="diagnose a failed run with the debugging agent")
     diag.add_argument("run_id")
