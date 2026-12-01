@@ -162,3 +162,31 @@ def test_blob_upload_is_verified(store):
         missing_blobs(store, ["../../etc/passwd"])
     with pytest.raises(InvalidRequestError):
         store_blob(store, "nothex", data)
+
+
+def test_dashboard_api_marks_remote_runs_and_refuses_to_fork_them(store, tmp_path):
+    from fastapi.testclient import TestClient
+
+    from agentrace.server.app import create_app
+
+    created = create_key(store, PROJECT, "carol's laptop")
+    sink = record_demo(tmp_path)
+    apply_batch(store, created.key, sink.batches(10_000)[0])  # records only: file contents not uploaded yet
+    remote = _run_id(sink)
+
+    with TestClient(create_app(store=store)) as client:
+        version = next(v for v in store.db.list_artifact_versions(run_id=remote) if v.content_hash)
+        r = client.get(f"/artifacts/{version.artifact_version_id}/preview")
+        assert r.status_code == 404 and "not been uploaded" in r.json()["error"]["message"]
+
+        local = run_demo(store)  # (stores the same seed files, so do this after the check above)
+        items = {i["run"]["run_id"]: i for i in client.get("/runs/overview").json()}
+        assert items[local]["remote"] is None
+        assert items[remote]["remote"]["key_name"] == "carol's laptop"
+        assert client.get(f"/runs/{remote}/summary").json()["remote"]["key_id"] == created.key.key_id
+
+        checkpoint = store.db.list_checkpoints(remote)[0]
+        r = client.post(f"/checkpoints/{checkpoint.checkpoint_id}/fork", json={"instruction": "x"})
+        assert r.status_code == 400 and "remote agent" in r.json()["error"]["message"]
+        r = client.post(f"/checkpoints/{checkpoint.checkpoint_id}/fork", json={"instruction": "x", "background": True})
+        assert r.status_code == 400
