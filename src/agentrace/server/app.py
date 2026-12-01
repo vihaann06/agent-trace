@@ -12,24 +12,17 @@ import os
 import sys
 from pathlib import Path
 
-from fastapi import FastAPI, Request
-from fastapi.exceptions import RequestValidationError
+from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
 
 import agentrace.demo  # noqa: F401  (registers the demo agent adapter for forks)
 from agentrace import __version__
-from agentrace.core.artifacts import UnsafePathError
-from agentrace.core.errors import AgenTraceError, ConflictError, InvalidRequestError, NotFoundError
 from agentrace.core.queries import TraceQueries
+from agentrace.server.errors import install_error_handlers
 from agentrace.server.routes import router
 from agentrace.storage.home import Store
 
 DEFAULT_CORS = "http://localhost:3000,http://127.0.0.1:3000"
-
-
-def _error(status: int, code: str, message: str) -> JSONResponse:
-    return JSONResponse(status_code=status, content={"error": {"code": code, "message": message}})
 
 
 def load_adapter_modules(spec: str | None = None) -> list[str]:
@@ -59,29 +52,6 @@ def create_app(home: str | Path | None = None, store: Store | None = None) -> Fa
         allow_headers=["*"],
     )
 
-    @app.exception_handler(NotFoundError)
-    async def _not_found(_: Request, exc: NotFoundError):
-        return _error(404, exc.code, str(exc))
-
-    @app.exception_handler(InvalidRequestError)
-    async def _invalid(_: Request, exc: InvalidRequestError):
-        return _error(400, exc.code, str(exc))
-
-    @app.exception_handler(ConflictError)
-    async def _conflict(_: Request, exc: ConflictError):
-        return _error(409, exc.code, str(exc))
-
-    @app.exception_handler(UnsafePathError)
-    async def _unsafe(_: Request, exc: UnsafePathError):
-        return _error(400, "unsafe_path", str(exc))
-
-    @app.exception_handler(AgenTraceError)
-    async def _generic(_: Request, exc: AgenTraceError):
-        return _error(500, exc.code, str(exc))
-
-    @app.exception_handler(RequestValidationError)
-    async def _validation(_: Request, exc: RequestValidationError):
-        return _error(422, "validation_error", str(exc.errors()))
-
+    install_error_handlers(app)
     app.include_router(router)
     return app
