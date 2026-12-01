@@ -433,6 +433,10 @@ class Database:
     def insert_control(self, control: RunControl) -> None:
         self._insert("run_controls", self._to_row(control))
 
+    def get_control(self, control_id: str) -> RunControl | None:
+        rows = self._query("SELECT * FROM run_controls WHERE control_id = ?", (control_id,))
+        return self._from_row(RunControl, rows[0] if rows else None)
+
     def list_controls(
         self, run_id: str, pending_only: bool = False, kind: ControlKind | None = None
     ) -> list[RunControl]:
