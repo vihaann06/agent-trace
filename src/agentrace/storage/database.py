@@ -3,6 +3,19 @@
 The SDK (writer) and the API server (reader, plus forks) open the same file.
 Every write commits immediately so a concurrently running server sees events
 as soon as the SDK records them. WAL mode allows one writer alongside readers.
+
+Two families of write methods exist:
+
+* ``insert_*`` / ``save_*`` are strict: inserting an existing id raises, and
+  saving a missing row raises. They catch programming errors in tests.
+* ``write_*`` are idempotent and are what trace sinks use. Records can arrive
+  more than once (a network client retries a batch it is unsure about), so a
+  repeated write is a no-op for immutable records (artifact versions, edges,
+  checkpoints) and a replace for mutable ones (runs, events). A replace never
+  moves a finished run or event back to ``running``, so a stale copy that
+  arrives late cannot undo a newer one.
+
+``transaction()`` groups writes so they commit (or roll back) together.
 """
 
 from __future__ import annotations
@@ -10,8 +23,9 @@ from __future__ import annotations
 import json
 import sqlite3
 import threading
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Iterable, TypeVar
+from typing import Any, Iterable, Iterator, TypeVar
 
 from pydantic import BaseModel
 
@@ -109,6 +123,7 @@ class Database:
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
+        self._tx_depth = 0  # > 0 while inside transaction(); commits are deferred to the outermost
         self._conn = sqlite3.connect(self.path, check_same_thread=False, timeout=30)
         self._conn.row_factory = sqlite3.Row
         with self._lock:
@@ -140,12 +155,61 @@ class Database:
             data[key] = json.loads(data[key]) if data[key] is not None else None
         return cls.model_validate(data)
 
+    @contextmanager
+    def transaction(self) -> Iterator[None]:
+        """Commit every write inside the block together, or none of them if it raises.
+
+        Holds the connection lock for the whole block. Nested blocks join the outer one.
+        """
+        with self._lock:
+            self._tx_depth += 1
+            try:
+                yield
+            except BaseException:
+                self._tx_depth -= 1
+                if self._tx_depth == 0:
+                    self._conn.rollback()
+                raise
+            self._tx_depth -= 1
+            if self._tx_depth == 0:
+                self._conn.commit()
+
+    def _commit(self) -> None:
+        if self._tx_depth == 0:
+            self._conn.commit()
+
     def _insert(self, table: str, row: dict[str, Any]) -> None:
         cols = ", ".join(row)
         params = ", ".join(f":{c}" for c in row)
         with self._lock:
             self._conn.execute(f"INSERT INTO {table} ({cols}) VALUES ({params})", row)
-            self._conn.commit()
+            self._commit()
+
+    def _insert_if_absent(self, table: str, key: str, row: dict[str, Any]) -> bool:
+        """Insert unless a row with the same primary key exists. Returns True if inserted."""
+        cols = ", ".join(row)
+        params = ", ".join(f":{c}" for c in row)
+        with self._lock:
+            cur = self._conn.execute(
+                f"INSERT INTO {table} ({cols}) VALUES ({params}) ON CONFLICT({key}) DO NOTHING", row
+            )
+            self._commit()
+        return cur.rowcount == 1
+
+    def _upsert_status_row(self, table: str, key: str, row: dict[str, Any]) -> None:
+        """Insert or replace a row that has a ``status`` column, never reverting a finished
+        row to ``running`` (see module docstring)."""
+        cols = ", ".join(row)
+        params = ", ".join(f":{c}" for c in row)
+        assignments = ", ".join(f"{c} = excluded.{c}" for c in row if c != key)
+        with self._lock:
+            self._conn.execute(
+                f"INSERT INTO {table} ({cols}) VALUES ({params}) "
+                f"ON CONFLICT({key}) DO UPDATE SET {assignments} "
+                f"WHERE NOT ({table}.status != 'running' AND excluded.status = 'running')",
+                row,
+            )
+            self._commit()
 
     def _update(self, table: str, key: str, key_value: str, fields: dict[str, Any]) -> None:
         if not fields:
@@ -156,7 +220,7 @@ class Database:
                 f"UPDATE {table} SET {assignments} WHERE {key} = :__key",
                 {**fields, "__key": key_value},
             )
-            self._conn.commit()
+            self._commit()
         if cur.rowcount != 1:
             raise KeyError(f"{table}: no row with {key}={key_value}")
 
@@ -176,6 +240,10 @@ class Database:
         row = self._to_row(run)
         run_id = row.pop("run_id")
         self._update("runs", "run_id", run_id, row)
+
+    def write_run(self, run: Run) -> None:
+        """Idempotent insert-or-replace (see module docstring)."""
+        self._upsert_status_row("runs", "run_id", self._to_row(run))
 
     def get_run(self, run_id: str) -> Run | None:
         rows = self._query("SELECT * FROM runs WHERE run_id = ?", (run_id,))
@@ -231,6 +299,10 @@ class Database:
         event_id = row.pop("event_id")
         self._update("events", "event_id", event_id, row)
 
+    def write_event(self, event: Event) -> None:
+        """Idempotent insert-or-replace (see module docstring)."""
+        self._upsert_status_row("events", "event_id", self._to_row(event))
+
     def get_event(self, event_id: str) -> Event | None:
         rows = self._query("SELECT * FROM events WHERE event_id = ?", (event_id,))
         return self._from_row(Event, rows[0] if rows else None)
@@ -256,6 +328,15 @@ class Database:
             ).fetchone()[0]
             row["seq"] = seq
             self._insert("artifact_versions", row)
+
+    def write_artifact_version(self, version: ArtifactVersion) -> None:
+        """Idempotent: versions are immutable, so a repeat is ignored (and keeps its order)."""
+        row = self._to_row(version)
+        with self._lock:
+            row["seq"] = self._conn.execute(
+                "SELECT COALESCE(MAX(seq), 0) + 1 FROM artifact_versions"
+            ).fetchone()[0]
+            self._insert_if_absent("artifact_versions", "artifact_version_id", row)
 
     def get_artifact_version(self, version_id: str) -> ArtifactVersion | None:
         rows = self._query(
@@ -289,6 +370,10 @@ class Database:
     def insert_edge(self, edge: Edge) -> None:
         self._insert("edges", self._to_row(edge))
 
+    def write_edge(self, edge: Edge) -> None:
+        """Idempotent: edges are immutable, so a repeat is ignored."""
+        self._insert_if_absent("edges", "edge_id", self._to_row(edge))
+
     def list_edges(self, run_ids: Iterable[str]) -> list[Edge]:
         ids = list(run_ids)
         if not ids:
@@ -302,6 +387,10 @@ class Database:
 
     def insert_checkpoint(self, checkpoint: Checkpoint) -> None:
         self._insert("checkpoints", self._to_row(checkpoint))
+
+    def write_checkpoint(self, checkpoint: Checkpoint) -> None:
+        """Idempotent: checkpoints are immutable, so a repeat is ignored."""
+        self._insert_if_absent("checkpoints", "checkpoint_id", self._to_row(checkpoint))
 
     def get_checkpoint(self, checkpoint_id: str) -> Checkpoint | None:
         rows = self._query("SELECT * FROM checkpoints WHERE checkpoint_id = ?", (checkpoint_id,))
