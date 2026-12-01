@@ -70,11 +70,14 @@ def cmd_runs(args: argparse.Namespace) -> int:
 
 
 def cmd_serve(args: argparse.Namespace) -> int:
-    import uvicorn
+    from agentrace.server.serve import Listener, ServeError, resolve_host, serve
 
-    from agentrace.server.app import create_app
-
-    uvicorn.run(create_app(args.home), host=args.host, port=args.port, log_level="info")
+    try:
+        ingest = Listener(resolve_host(args.ingest_host), args.ingest_port) if args.ingest_host else None
+        serve(Listener(args.host, args.port), ingest, home=args.home)
+    except ServeError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
     return 0
 
 
@@ -145,9 +148,13 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("runs", help="list recorded runs").set_defaults(func=cmd_runs)
 
-    serve = sub.add_parser("serve", help="start the API server (localhost only by default)")
-    serve.add_argument("--host", default="127.0.0.1")
-    serve.add_argument("--port", type=int, default=8000)
+    serve = sub.add_parser("serve", help="start the dashboard API (and optionally the ingest API)")
+    serve.add_argument("--host", default="127.0.0.1", help="dashboard API address (default: 127.0.0.1)")
+    serve.add_argument("--port", type=int, default=8000, help="dashboard API port (default: 8000)")
+    serve.add_argument("--ingest-host", default=None,
+                       help="also serve the ingest API for remote agents on this address; "
+                            "'tailscale' = this machine's Tailscale IP (off by default)")
+    serve.add_argument("--ingest-port", type=int, default=8001, help="ingest API port (default: 8001)")
     serve.set_defaults(func=cmd_serve)
 
     keys = sub.add_parser("keys", help="manage API keys for remote agents")
