@@ -139,7 +139,7 @@ def cmd_sync(args: argparse.Namespace) -> int:
         pending = sink.stats()
         print(f"saved and not yet sent: {pending.spooled_files} batch file(s), "
               f"{pending.blobs_to_upload} file content(s)")
-        delivered = sink.flush(timeout=args.timeout)
+        delivered = sink.flush(timeout=args.timeout, give_up_offline=False)
     finally:
         sink.close(timeout=0)
     stats = sink.stats()

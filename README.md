@@ -178,7 +178,7 @@ python my_agent.py                                   # or: python examples/remot
 ## Tests and build
 
 ```bash
-pytest                                  # 146 tests (+1 opt-in live Qwen test); remote-agent tests use a localhost server
+pytest                                  # 155 tests (+1 opt-in live Qwen test); remote-agent tests use a localhost server
 cd frontend && npm run build            # type-checks and builds the dashboard
 ```
 

@@ -30,9 +30,12 @@ How it works
   local copy, so the agent never waits on the network between steps. A control
   can therefore reach the agent up to about a second later than it would locally.
 * When a run ends, the tracer flushes the sink (up to ``flush_timeout`` seconds),
-  so a script that exits right after its run has still delivered it. If the
-  server is unreachable, the flush gives up at once instead of stalling the
-  agent; the run is saved to the spool when the process exits.
+  so a script that exits right after its run has still delivered it. Once the
+  server is clearly unreachable (two failed attempts in a row, or one that timed
+  out) the flush gives up instead of stalling the agent; the run is saved to the
+  spool when the process exits. A single network blip is retried.
+* Saved runs are kept per project and replayed only by a sink whose key belongs
+  to that project.
 """
 
 from __future__ import annotations
@@ -122,7 +125,8 @@ class HttpSink(TraceSink):
         # Everything below is guarded by _cv.
         self._queue: deque[IngestRecord] = deque()  # written, not yet taken for sending
         self._in_flight: deque[_Batch] = deque()  # taken for sending, oldest first
-        self._spooled: deque[Path] = deque(self._spool.pending_files())  # to replay before the queue
+        self._spooled: deque[Path] = deque()  # saved files to replay before the queue (oldest first)
+        self._session_spills: list[Path] = []  # files this sink spilled itself (see close)
         self._to_upload: set[str] = self._spool.blob_hashes()
         self._uploaded: set[str] = set()
         self._controls: dict[str, list[RunControl]] = {}
@@ -130,18 +134,19 @@ class HttpSink(TraceSink):
         self._delivered: set[str] = set()
         self._active_runs: set[str] = set()
         self._controls_checked_at = 0.0
+        self._controls_version = 0  # bumped by batch responses, so an older poll cannot overwrite them
         self._flush_requested = False
         self._stopping = False
         self._closed = False
         self._key_rejected: str | None = None
-        self._offline = False  # the last attempt failed with a retryable error
+        self._failures = 0  # consecutive retryable failures
+        self._offline = False  # clearly unreachable: two failures in a row, or one slow one
         self._dropped = 0
 
-        self.project: str | None = None
+        self.project: str | None = None  # the key's project, once the server has said
+        self._writer_project: str | None = None  # the tracer's project, from its first run
         if verify:
             self._verify()
-        if self._spooled or self._to_upload:
-            logger.info("AgenTrace: resending %d saved batch file(s) to %s", len(self._spooled), self.url)
         self._thread = threading.Thread(target=self._run, name="agentrace-http-sink", daemon=True)
         self._thread.start()
         atexit.register(self.close)
@@ -168,7 +173,20 @@ class HttpSink(TraceSink):
         except RetryableError as exc:
             logger.warning("AgenTrace: %s; runs will be buffered and sent when it is reachable", exc)
             return
-        self.project = me.project_id
+        self._set_project(me.project_id)
+
+    def _set_project(self, project: str) -> None:
+        """Learn the key's project, and queue that project's saved files for replay."""
+        with self._cv:
+            self.project = project
+            saved = self._spool.pending_files(project)
+            self._spooled = deque(sorted(set(self._spooled) | set(saved)))
+        if saved:
+            logger.info("AgenTrace: resending %d saved batch file(s) to %s", len(saved), self.url)
+
+    def _spool_project(self) -> str:
+        """Caller holds _cv. Records always follow a run record, so one of these is known."""
+        return self.project or self._writer_project or "unknown"
 
     # ----------------------------------------------------------- TraceSink API
 
@@ -179,9 +197,10 @@ class HttpSink(TraceSink):
             self._queue.append(IngestRecord.of(record))
             if len(self._queue) > self._max_queue:  # server unreachable for long: move the oldest to disk
                 spill = [self._queue.popleft() for _ in range(self._max_queue // 2)]
-                path = self._spool.save_records(spill)
+                path = self._spool.save_records(self._spool_project(), spill)
                 if path is not None:
                     self._spooled.append(path)
+                    self._session_spills.append(path)
             self._cv.notify_all()
 
     def write_run(self, run: Run) -> None:
@@ -191,6 +210,7 @@ class HttpSink(TraceSink):
                 f"{run.project_id!r}; use AgenTrace(project={self.project!r}, ...) or a key for {run.project_id!r}"
             )
         with self._cv:
+            self._writer_project = self._writer_project or run.project_id
             if run.status is RunStatus.RUNNING:
                 self._active_runs.add(run.run_id)
             else:
@@ -234,12 +254,20 @@ class HttpSink(TraceSink):
         self._enqueue(ControlDelivery(control_id=control_id, run_id=run_id, delivered_at=delivered_at,
                                       delivered_event_id=event_id))
 
-    def flush(self, timeout: float | None = None) -> bool:
+    def flush(self, timeout: float | None = None, *, give_up_offline: bool = True) -> bool:
+        """Wait until everything written so far is delivered. Returns False if it was not.
+
+        With ``give_up_offline`` (the default, used when a run ends and at exit) this returns
+        as soon as the server is clearly unreachable, so the agent is not held up; the data
+        stays queued and is saved to the spool on exit. ``agentrace sync`` passes False to
+        keep trying for the whole ``timeout``.
+        """
         timeout = self._flush_timeout if timeout is None else timeout
         with self._cv:
             self._flush_requested = True
             self._cv.notify_all()
-            self._cv.wait_for(lambda: self._key_rejected is not None or self._offline or self._drained(), timeout)
+            self._cv.wait_for(lambda: self._key_rejected is not None or (give_up_offline and self._offline)
+                              or self._drained(), timeout)
             return self._drained() and self._key_rejected is None
 
     def close(self, timeout: float | None = None) -> None:
@@ -254,12 +282,20 @@ class HttpSink(TraceSink):
             self._cv.notify_all()
         self._thread.join(self._client.timeout + 2)
         with self._cv:
-            # Batches replayed from a spool file are still in that file; only save the rest.
+            # Save what is left in write order. Records taken from the queue for sending are older
+            # than anything this sink spilled since, which is older than what is still queued; files
+            # left by earlier sessions are older still, keep their (earlier) names and are untouched.
+            # Re-saving a record that was in fact delivered is harmless: writes are idempotent.
             leftovers = [r for b in self._in_flight if b.source_file is None for r in b.records]
+            spills = [path for path in self._session_spills if path.exists()]
+            for path in spills:
+                leftovers += Spool.load(path)
             leftovers += list(self._queue)
             self._in_flight.clear()
             self._queue.clear()
-        self._spool.save_records(leftovers)
+            self._spool.save_records(self._spool_project(), leftovers)
+            for path in spills:
+                Spool.remove(path)
         atexit.unregister(self.close)
         if not delivered:
             reason = f"the server rejected the API key ({self._key_rejected})" if self._key_rejected else \
@@ -300,19 +336,23 @@ class HttpSink(TraceSink):
                 if self._key_rejected is not None:
                     self._cv.wait_for(lambda: self._stopping)
                     return
-                if self._queue and not self._in_flight and not self._spooled and not self._flush_requested \
-                        and len(self._queue) < self._batch_size:
-                    self._cv.wait(self._linger)  # let a few more records arrive to share one request
-                batch = self._next_batch()
+                if self._queue and not self._in_flight and not self._spooled:
+                    # let a few more records arrive to share one request
+                    self._cv.wait_for(lambda: self._stopping or self._flush_requested
+                                      or len(self._queue) >= self._batch_size, self._linger)
+            started = time.monotonic()
             try:
+                self._ensure_identity()
+                with self._cv:
+                    batch = self._next_batch()
                 self._upload_blobs()
                 if batch is not None:
                     self._send(batch)
                 self._poll_controls()
-                if backoff:
+                if self._failures:
                     logger.info("AgenTrace: reconnected to %s", self.url)
-                    with self._cv:
-                        self._offline = False
+                with self._cv:
+                    self._failures, self._offline = 0, False
                 backoff = 0.0
             except KeyRejectedError as exc:
                 with self._cv:
@@ -321,17 +361,26 @@ class HttpSink(TraceSink):
                 logger.error("AgenTrace: the server at %s rejected the API key (%s). Sending has stopped; "
                              "runs are kept in %s for `agentrace sync`.", self.url, exc.message, self.spool_dir)
             except RetryableError as exc:
-                if not backoff:
-                    logger.warning("AgenTrace: %s; retrying in the background", exc)
+                slow = time.monotonic() - started > 2.0  # e.g. a connect timeout: no point waiting for another
+                with self._cv:
+                    self._failures += 1
+                    if self._failures == 1:
+                        logger.warning("AgenTrace: %s; retrying in the background", exc)
+                    self._offline = self._offline or slow or self._failures >= 2
+                    self._cv.notify_all()
                 backoff = min(max(backoff * 2, 0.5), self._max_backoff)
                 with self._cv:
-                    self._offline = True
-                    self._cv.notify_all()
                     self._cv.wait_for(lambda: self._stopping, backoff)
             except Exception:  # never let the thread die: the agent would silently stop being traced
                 logger.exception("AgenTrace: unexpected error in the HTTP sink; retrying")
                 with self._cv:
                     self._cv.wait_for(lambda: self._stopping, 1.0)
+
+    def _ensure_identity(self) -> None:
+        """Learn the key's project (if the server was unreachable at startup) before sending
+        anything, so the project's saved files are replayed before newer records."""
+        if self.project is None:
+            self._set_project(self._client.whoami().project_id)
 
     def _next_batch(self) -> _Batch | None:
         """The batch to send next, in write order: in-flight, then spooled files, then the queue."""
@@ -361,7 +410,8 @@ class HttpSink(TraceSink):
 
     def _finish(self, batch: _Batch) -> None:
         """Remove a batch that is done (accepted or dropped). Caller holds _cv."""
-        self._in_flight.popleft()
+        if self._in_flight and self._in_flight[0] is batch:  # close() may have taken it already
+            self._in_flight.popleft()
         if batch.last_of_file and batch.source_file is not None:
             Spool.remove(batch.source_file)
         self._cv.notify_all()
@@ -373,6 +423,8 @@ class HttpSink(TraceSink):
             raise
         except RejectedError as exc:
             with self._cv:
+                if not (self._in_flight and self._in_flight[0] is batch):
+                    return  # close() has saved it to the spool meanwhile
                 if len(batch.records) > 1:  # isolate the bad record(s): retry each half
                     half = len(batch.records) // 2
                     self._in_flight.popleft()
@@ -388,6 +440,7 @@ class HttpSink(TraceSink):
             return
         with self._cv:
             self._finish(batch)
+            self._controls_version += 1
             self._update_controls(result.controls)
             for content_hash in result.missing_blobs:
                 if content_hash not in self._uploaded and self._spool.read_blob(content_hash) is not None:
@@ -431,6 +484,7 @@ class HttpSink(TraceSink):
             if not self._controls_due():
                 return
             runs = sorted(self._active_runs)
+            version = self._controls_version
         fresh: dict[str, list[RunControl]] = {}
         for run_id in runs:
             try:
@@ -440,4 +494,5 @@ class HttpSink(TraceSink):
             except RejectedError:
                 pass  # e.g. the run's first batch has not arrived yet
         with self._cv:
-            self._update_controls(fresh)
+            if version == self._controls_version:  # no fresher answer arrived with a batch meanwhile
+                self._update_controls(fresh)

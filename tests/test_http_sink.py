@@ -65,7 +65,7 @@ def test_remote_run_arrives_complete_and_matches_a_local_run(server, server_stor
     # the tracer flushed at run end: everything is on the server already, nothing left behind
     assert sink.stats().queued == sink.stats().in_flight == sink.stats().blobs_to_upload == 0
     sink.close()
-    assert sink.spool_dir.exists() and not any(sink.spool_dir.glob("pending/*"))
+    assert sink.spool_dir.exists() and not any(sink.spool_dir.glob("pending/*/*"))
 
     q = TraceQueries(server_store)
     summary = q.get_run_summary(run_id)
@@ -126,7 +126,7 @@ def test_server_down_then_sync_later(server_store, key, tmp_path):
     run_id = run_remote_demo(sink, tmp_path)
     assert time.monotonic() - started < 5  # the agent was not held up by the dead server
     sink.close(timeout=1)
-    assert any(sink.spool_dir.glob("pending/*.jsonl")) and any(sink.spool_dir.glob("blobs/*"))
+    assert any(sink.spool_dir.glob("pending/*/*.jsonl")) and any(sink.spool_dir.glob("blobs/*"))
     assert server_store.db.get_run(run_id) is None
 
     with running_ingest_server(server_store, port=port):
@@ -135,7 +135,7 @@ def test_server_down_then_sync_later(server_store, key, tmp_path):
         later.close()
     assert server_store.db.get_run(run_id).status is RunStatus.COMPLETED
     assert TraceQueries(server_store).get_run_summary(run_id).validations[0].status is EventStatus.FAILED
-    assert not any(later.spool_dir.glob("pending/*")) and not any(later.spool_dir.glob("blobs/*"))
+    assert not any(later.spool_dir.glob("pending/*/*")) and not any(later.spool_dir.glob("blobs/*"))
 
 
 def test_bad_key_fails_fast(server, tmp_path):
@@ -151,7 +151,7 @@ def test_revoked_key_keeps_everything_for_later(server, server_store, key, tmp_p
         sink.close(timeout=2)
     assert sink.stats().key_rejected
     assert "rejected the API key" in caplog.text
-    assert any(sink.spool_dir.glob("pending/*.jsonl"))
+    assert any(sink.spool_dir.glob("pending/*/*.jsonl"))
 
     fresh = create_key(server_store, PROJECT).secret  # a replacement key finds the saved run
     later = make_sink(server, fresh, tmp_path)

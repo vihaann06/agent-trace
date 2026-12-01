@@ -75,7 +75,7 @@ python examples/remote_agent.py --step-delay 1.5
 ## What the agent owner should know
 
 - **The agent is not slowed down.** Records are queued in memory and sent by a background thread in batches. Steer and stop requests are read from a local copy that is refreshed with every batch, and about once a second while idle. They take effect at the agent's next step, up to about a second later than for a local agent.
-- **If the server is offline, nothing is lost.** The SDK retries with backoff. When the process exits, anything undelivered is saved in `~/.agentrace/spool/<server>/` and sent first by the next run, or by `agentrace sync`. The agent never waits on an unreachable server: the end-of-run flush gives up immediately.
+- **If the server is offline, nothing is lost.** The SDK retries with backoff, and a single network blip is simply retried. Once the server is clearly unreachable (two failed attempts in a row, or one that timed out), the end-of-run flush stops waiting, so the agent is not held up. When the process exits, anything undelivered is saved in `~/.agentrace/spool/<server>/`, kept per project. It is sent first by the next run with a key for that project, or by `agentrace sync`, which keeps trying for up to `--timeout` seconds.
 - **File contents are captured when they are hashed.** The SDK copies them into the spool, so later changes to the file cannot corrupt the record.
 - **A wrong key fails at startup** with a clear error. If a key is revoked mid-run, sending stops, everything is kept in the spool, and a replacement key for the same server picks it up.
 - **What gets sent:** everything the SDK records. That includes event inputs and outputs (prompts, model responses, tool arguments), the full contents of every workspace file version it observes, and checkpointed agent state. Paths matching the SDK's ignore rules (secrets, VCS directories, dependencies) are never read.
@@ -95,6 +95,7 @@ python examples/remote_agent.py --step-delay 1.5
 Not covered yet:
 - There is no rate limiting. A key owner could fill your disk; revoke the key if that happens.
 - Data from revoked keys is kept until you delete it.
+- A key can put ids from other projects into its own records (for example a run's `parent_run_id`, or edge endpoints). This changes nothing outside its own runs, but a remote run can display misleading lineage.
 
 ## Troubleshooting
 
