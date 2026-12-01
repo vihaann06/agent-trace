@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import threading
+import time
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
+from typing import Iterator
 
 from agentrace import AgenTrace
 from agentrace.demo.sales_agent import ADAPTER_NAME, PROJECT, TASK, SalesReportAgent, create_demo_workspace
@@ -68,3 +72,44 @@ def record_demo(tmp_path: Path, project: str = PROJECT) -> CollectingSink:
 def delivery(control: RunControl, event_id: str | None = None) -> IngestRecord:
     return IngestRecord.of(ControlDelivery(control_id=control.control_id, run_id=control.run_id,
                                            delivered_at=control.created_at, delivered_event_id=event_id))
+
+
+def free_port() -> int:
+    import socket
+
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+@contextmanager
+def running_ingest_server(store, port: int | None = None) -> Iterator[str]:
+    """Serve the ingest API for ``store`` on localhost in a background thread. Yields its URL."""
+    import uvicorn
+
+    from agentrace.server.ingest_app import create_ingest_app
+
+    port = port or free_port()
+    server = uvicorn.Server(uvicorn.Config(create_ingest_app(store=store), host="127.0.0.1", port=port,
+                                           log_level="warning"))
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    deadline = time.monotonic() + 10
+    while not server.started:
+        assert time.monotonic() < deadline, "ingest server did not start"
+        time.sleep(0.02)
+    try:
+        yield f"http://127.0.0.1:{port}"
+    finally:
+        server.should_exit = True
+        thread.join(10)
+
+
+def wait_for(predicate, timeout: float = 10.0, interval: float = 0.02):
+    deadline = time.monotonic() + timeout
+    while True:
+        value = predicate()
+        if value:
+            return value
+        assert time.monotonic() < deadline, "condition not met in time"
+        time.sleep(interval)
