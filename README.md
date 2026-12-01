@@ -21,6 +21,7 @@ The research question is whether explicit artifact-level dependencies reduce the
 | Next.js dashboard (timeline, React Flow graph, inspector, slices, fork) | `frontend/` |
 | LLM debugging tools and debugging agents (scripted baseline + Claude) | `src/agentrace/debugger/` |
 | Deterministic faulty demo agent | `src/agentrace/demo/`, `examples/demo_agent.py` |
+| Remote agents: trace sinks, `HttpSink`, ingest API with API keys, over Tailscale | `sdk/sinks/`, `ingest/`, `server/ingest_app.py` |
 
 ## Setup
 
@@ -144,6 +145,7 @@ with trace.run(task="Generate a report", adapter=agent, adapter_name="my-agent")
 - Writes are observed by diffing the workspace around each tool call. Reads are recorded only when declared.
 - To make runs forkable, implement `AgentAdapter` (`save_state`, `restore_state`, `resume(instruction)`). Then register a factory with `agentrace.core.replay.register_adapter(name, factory)` in the process that performs forks. The API server registers the demo adapter, and it also imports any modules listed in `AGENTRACE_ADAPTER_MODULES`.
 - For anything a decorator doesn't fit, use direct instrumentation: `with trace.event(EventType.TOOL_CALL, "name", inputs) as ev: ...`.
+- **Where traces go.** Everything the tracer records goes through one *sink*. By default that is the local store in `$AGENTRACE_HOME` (`LocalSink`). With `AGENTRACE_API_URL` and `AGENTRACE_API_KEY` set, it is a remote server instead (`HttpSink`; see "Remote agents" below). You can also pass one explicitly: `AgenTrace(..., sink=...)`. To send traces somewhere new, implement the small `agentrace.TraceSink` interface.
 - **Steering and stopping from the dashboard.** Before each model call, add queued messages to your agent's context:
 
   ```python
@@ -153,10 +155,30 @@ with trace.run(task="Generate a report", adapter=agent, adapter_name="my-agent")
 
   Stop requests need no code: the next traced step raises `RunStopped`, which `trace.run` absorbs. It's a `BaseException`, so `except Exception` won't swallow it. To start your agent from the dashboard, register a launcher with `agentrace.core.launchers.register_launcher(name, description, fn(store, run_id))` in a module listed in `AGENTRACE_ADAPTER_MODULES`.
 
+## Remote agents: API keys over Tailscale
+
+Other people's agents can send their runs to your server. Their agent runs on their machine, and you watch, steer and stop it in your dashboard. See [`docs/remote-agents.md`](docs/remote-agents.md) for the full guide.
+
+```bash
+# you
+agentrace serve --ingest-host tailscale              # ingest API on your Tailscale IP:8001
+agentrace keys create --project alice-agent --name Alice   # prints the key once
+
+# the agent owner: no code change beyond the usual instrumentation
+export AGENTRACE_API_URL=http://<your-tailscale-ip>:8001
+export AGENTRACE_API_KEY=at_live_…
+python my_agent.py                                   # or: python examples/remote_agent.py
+```
+
+- The dashboard API stays on `127.0.0.1`. Only the key-protected ingest API is exposed, and only to your tailnet.
+- Each key belongs to one project and cannot touch other projects' runs or your local runs.
+- The SDK sends in the background. It buffers to disk when your server is unreachable, so the agent is never held up, and `agentrace sync` sends what was saved.
+- Remote runs are marked **remote** in the dashboard. They can be inspected, steered and stopped, but not yet forked.
+
 ## Tests and build
 
 ```bash
-pytest                                  # 73 tests (+1 opt-in live Qwen test), no network needed
+pytest                                  # 146 tests (+1 opt-in live Qwen test); remote-agent tests use a localhost server
 cd frontend && npm run build            # type-checks and builds the dashboard
 ```
 
@@ -166,14 +188,17 @@ cd frontend && npm run build            # type-checks and builds the dashboard
 src/agentrace/
   models.py            Pydantic data model (Run, Event, ArtifactVersion, Edge, Checkpoint, Manifest)
   sdk/                 tracer, adapter protocol, bounded JSON serialization
+  sdk/sinks/           where traces go: LocalSink (SQLite) or HttpSink (remote server, with spool)
+  ingest/              remote ingest wire protocol + batch service (API-key ownership checks)
   storage/             SQLite database, blob store, AGENTRACE_HOME layout
   core/                workspace scanning, graph + slicing, queries, checkpoints, replay/fork
-  server/              FastAPI app, routes, SSE streaming
+  server/              dashboard API (routes, SSE), ingest API, `serve` (both listeners)
   debugger/            LLM tool specs + toolbox, scripted and LLM debugging agents
   demo/                deterministic faulty sales-report agent + seed workspace
   cli.py               `agentrace` command
 frontend/              Next.js dashboard
 examples/demo_agent.py headless end-to-end demo
+examples/remote_agent.py the agent owner's side of a remote run
 tests/                 pytest suite (unit, API, end-to-end)
 evaluation/            evaluation plan (MVP 2+)
 docs/                  architecture, roadmap, progress log
@@ -184,6 +209,7 @@ docs/                  architecture, roadmap, progress log
 - [`docs/architecture.md`](docs/architecture.md): components, data model, semantics, design decisions
 - [`docs/roadmap.md`](docs/roadmap.md): MVP 1–5
 - [`docs/progress.md`](docs/progress.md): commit-by-commit progress, decisions, limitations
+- [`docs/remote-agents.md`](docs/remote-agents.md): API keys, Tailscale setup, security model, protocol
 - [`evaluation/README.md`](evaluation/README.md): planned H1/H2 experiments and the hooks already in place
 
 ## Known limitations (MVP 0)
@@ -198,4 +224,4 @@ docs/                  architecture, roadmap, progress log
 - Steering and stop take effect only at the agent's next step boundary. A long model call finishes first.
 - If an agent's process dies without closing its run, the run stays `running`. Stop requests to it are queued but never delivered.
 - Runs launched from the dashboard, and dashboard forks, run in background threads inside the API server. They don't survive a server restart.
-- There is no authentication. The server binds to localhost and is meant for local development only.
+- The dashboard API has no authentication. It binds to localhost and is meant for one person, on their own machine. Remote agents use the separate, key-protected ingest API (see [`docs/remote-agents.md`](docs/remote-agents.md) for its limits: no rate limiting, remote runs cannot be forked yet).
