@@ -200,3 +200,23 @@ def test_remote_checkpoints_say_why_they_are_not_resumable(store, key, tmp_path)
     assert first.resumable is False and "remote agent" in first.not_resumable_reason
     local = q.list_checkpoints(run_demo(store))[0]
     assert local.resumable is True and local.not_resumable_reason is None
+
+
+def test_a_key_cannot_take_over_another_runs_event_by_reusing_its_id(store, tmp_path):
+    local = run_demo(store)
+    victim = store.db.list_events(local)[3]
+    attacker = create_key(store, "intruder").key
+    run = Run(run_id=new_id("run"), project_id="intruder", task="t", started_at=victim.started_at, workspace_path="/x")
+    stolen = victim.model_copy(update={"run_id": run.run_id, "name": "pwned"})
+    with pytest.raises(ForbiddenError):
+        apply_batch(store, attacker, IngestBatch(batch_id="b", records=[IngestRecord.of(run), IngestRecord.of(stolen)]))
+    assert store.db.get_event(victim.event_id) == victim
+    assert store.db.get_run(run.run_id) is None  # the whole batch was rolled back
+
+
+def test_out_of_range_values_are_a_client_error(store, key, tmp_path):
+    sink = record_demo(tmp_path)
+    run, event = sink.records[0], next(r for r in sink.records if r.kind.value == "event").model_copy(deep=True)
+    event.data["sequence_number"] = 2**70
+    with pytest.raises(InvalidRequestError, match="out of range"):
+        apply_batch(store, key, IngestBatch(batch_id="b", records=[run, event]))

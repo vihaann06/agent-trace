@@ -200,3 +200,14 @@ def test_transaction_rolls_back_everything_on_error(tmp_path):
             db.write_run(run)
         db.write_event(_new_event(run.run_id))
     assert len(db.list_events(run.run_id)) == 1
+
+
+def test_write_event_never_moves_an_event_to_another_run(tmp_path):
+    db = Database(tmp_path / "a.db")
+    a, b = _new_run(), _new_run()
+    db.write_run(a)
+    db.write_run(b)
+    ev = _new_event(a.run_id)
+    db.write_event(ev)
+    db.write_event(ev.model_copy(update={"run_id": b.run_id, "name": "moved"}))
+    assert db.get_event(ev.event_id) == ev

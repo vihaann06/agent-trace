@@ -13,7 +13,7 @@ Two families of write methods exist:
   repeated write is a no-op for immutable records (artifact versions, edges,
   checkpoints) and a replace for mutable ones (runs, events). A replace never
   moves a finished run or event back to ``running``, so a stale copy that
-  arrives late cannot undo a newer one.
+  arrives late cannot undo a newer one, and never moves an event to another run.
 
 ``transaction()`` groups writes so they commit (or roll back) together.
 """
@@ -223,15 +223,16 @@ class Database:
 
     def _upsert_status_row(self, table: str, key: str, row: dict[str, Any]) -> None:
         """Insert or replace a row that has a ``status`` column, never reverting a finished
-        row to ``running`` (see module docstring)."""
+        row to ``running`` and never moving a row to another run (see module docstring)."""
         cols = ", ".join(row)
         params = ", ".join(f":{c}" for c in row)
         assignments = ", ".join(f"{c} = excluded.{c}" for c in row if c != key)
+        same_run = f" AND {table}.run_id = excluded.run_id" if key != "run_id" else ""
         with self._lock:
             self._conn.execute(
                 f"INSERT INTO {table} ({cols}) VALUES ({params}) "
                 f"ON CONFLICT({key}) DO UPDATE SET {assignments} "
-                f"WHERE NOT ({table}.status != 'running' AND excluded.status = 'running')",
+                f"WHERE NOT ({table}.status != 'running' AND excluded.status = 'running'){same_run}",
                 row,
             )
             self._commit()
