@@ -148,6 +148,9 @@ export default function Dashboard({
   const [notice, setNotice] = useState<string | null>(null);
   const [overviewOpen, setOverviewOpen] = useState(false);
   const loadSeq = useRef(0);
+  // the ?run=&node= this page was opened with, read once: the URL is rewritten as you navigate, and
+  // React's development mode mounts twice, so reading it again later would find it already replaced
+  const openedWith = useRef(readUrl());
   const runsPanel = usePanelWidth("agentrace.width.runs", 240, 180, 480);
   const timelinePanel = usePanelWidth("agentrace.width.timeline", 260, 200, 560);
   const inspectorPanel = usePanelWidth("agentrace.width.inspector", 400, 320, 760);
@@ -180,7 +183,7 @@ export default function Dashboard({
 
   // Initial load: ?run=&node= if present, else a live run, else the newest run.
   useEffect(() => {
-    const url = readUrl();
+    const url = openedWith.current;
     if (canLaunch) api.launchers().then(setLaunchers).catch(() => {});
     loadItems()
       .then((list) => {
