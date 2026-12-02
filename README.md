@@ -162,18 +162,21 @@ Other people's agents can send their runs to your server. Their agent runs on th
 ```bash
 # you
 agentrace serve --ingest-host tailscale              # ingest API on your Tailscale IP:8001
-agentrace keys create --project alice-agent --name Alice   # prints the key once
+# then in the dashboard: New agent -> API key (shown once) + a setup guide for that agent
 
 # the agent owner: no code change beyond the usual instrumentation
 export AGENTRACE_API_URL=http://<your-tailscale-ip>:8001
 export AGENTRACE_API_KEY=at_live_…
-python my_agent.py                                   # or: python examples/remote_agent.py
+python my_agent.py                                   # or: python examples/remote_agent.py --project <project>
+agentrace worker --adapter-module my_agent           # optional: runs forks you start from the dashboard
 ```
+
+- **Agents in the dashboard.** The home page lists your agents. Each has its own API key and setup guide, and a workspace that fills with its runs once the first one arrives.
 
 - The dashboard API stays on `127.0.0.1`. Only the key-protected ingest API is exposed, and only to your tailnet.
 - Each key belongs to one project and cannot touch other projects' runs or your local runs.
 - The SDK sends in the background. It buffers to disk when your server is unreachable, so the agent is never held up, and `agentrace sync` sends what was saved.
-- Remote runs are marked **remote** in the dashboard. They can be inspected, steered and stopped, but not yet forked.
+- Remote runs can be inspected, steered and stopped like local ones. **Forks** of them run on the agent's machine: the dashboard queues a job, and the agent's `agentrace worker` runs it with the agent's own code.
 
 ## Tests and build
 
@@ -224,4 +227,4 @@ docs/                  architecture, roadmap, progress log
 - Steering and stop take effect only at the agent's next step boundary. A long model call finishes first.
 - If an agent's process dies without closing its run, the run stays `running`. Stop requests to it are queued but never delivered.
 - Runs launched from the dashboard, and dashboard forks, run in background threads inside the API server. They don't survive a server restart.
-- The dashboard API has no authentication. It binds to localhost and is meant for one person, on their own machine. Remote agents use the separate, key-protected ingest API (see [`docs/remote-agents.md`](docs/remote-agents.md) for its limits: no rate limiting, remote runs cannot be forked yet).
+- The dashboard API has no authentication. It binds to localhost and is meant for one person, on their own machine. Remote agents use the separate, key-protected ingest API (see [`docs/remote-agents.md`](docs/remote-agents.md) for its limits: no rate limiting, single-user dashboard).

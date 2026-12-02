@@ -142,3 +142,20 @@ Phase 1 and 2 of letting other people's agents send runs to this server. The tag
   - rate limiting;
   - accounts;
   - hosting.
+
+## Agents UI and forking remote runs (branch `productionize`)
+
+- **Agents.** In the dashboard, an agent is a name plus one project and its API key.
+  - **New agent** shows the key once (it is handed to the page through `sessionStorage`, never the URL), plus a setup guide filled in with this server's ingest URL and the agent's project.
+  - The page waits live for the first run, then switches to the agent's workspace: the run view scoped to its project. **Setup & key** reopens the guide and can regenerate the key.
+  - The home page lists agents (waiting, connected or live; run count; worker online) and local projects. Single-user header with `/me`.
+- **Fork jobs (phase 3).** Forking a remote run queues a job instead of failing.
+  - `agentrace worker --adapter-module …`, on the agent's machine, long-polls `GET /v1/jobs/next` (which doubles as its heartbeat).
+  - It restores the checkpoint from `GET /v1/blobs/{sha256}` (only the key's own project's contents) and resumes the agent through its adapter, under the run id the dashboard is waiting for.
+  - It reports back with `POST /v1/jobs/{id}/finish`.
+  - The fork panel shows whether the worker is online, follows the job, and opens the branch when it starts.
+- **Verified:** 165 tests, including a worker end-to-end test (remote demo run, fork from the dashboard API, worker resumes it, the branch passes). I also clicked through in headless Chrome against a scratch server: create agent → copy key → demo agent connects → page switches to the workspace live → worker started → fork from `deduplicate` → branch passes. That click-through found and fixed a bug: the one-time key was lost when React ran the mount effect twice.
+- **Open:**
+  - leases and timeouts for workers that die mid-fork;
+  - "+ New run" for remote agents;
+  - accounts.
