@@ -39,6 +39,9 @@ from agentrace.models import (
     Run,
     RunControl,
     RunSource,
+    Agent,
+    ForkJob,
+    ForkJobStatus,
 )
 
 T = TypeVar("T", bound=BaseModel)
@@ -131,6 +134,34 @@ CREATE TABLE IF NOT EXISTS api_keys (
     created_at TEXT NOT NULL,
     last_used_at TEXT,
     revoked_at TEXT
+);
+CREATE TABLE IF NOT EXISTS agents (
+    agent_id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    project_id TEXT NOT NULL UNIQUE,
+    description TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS fork_jobs (
+    job_id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL,
+    checkpoint_id TEXT NOT NULL,
+    parent_run_id TEXT NOT NULL,
+    run_id TEXT NOT NULL UNIQUE,
+    adapter_name TEXT NOT NULL,
+    instruction TEXT,
+    status TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    claimed_at TEXT,
+    finished_at TEXT,
+    worker TEXT,
+    error TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_jobs_project ON fork_jobs(project_id, status, created_at);
+CREATE TABLE IF NOT EXISTS worker_heartbeats (
+    project_id TEXT PRIMARY KEY,
+    worker TEXT NOT NULL,
+    last_seen_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS run_sources (
     run_id TEXT PRIMARY KEY REFERENCES runs(run_id),
@@ -498,3 +529,78 @@ class Database:
                 (run_id, key_id, received_at, received_at),
             )
             self._commit()
+
+    # ------------------------------------------------------------------- agents
+
+    def insert_agent(self, agent: Agent) -> None:
+        self._insert("agents", self._to_row(agent))
+
+    def get_agent(self, agent_id: str) -> Agent | None:
+        rows = self._query("SELECT * FROM agents WHERE agent_id = ?", (agent_id,))
+        return self._from_row(Agent, rows[0] if rows else None)
+
+    def get_agent_by_project(self, project_id: str) -> Agent | None:
+        rows = self._query("SELECT * FROM agents WHERE project_id = ?", (project_id,))
+        return self._from_row(Agent, rows[0] if rows else None)
+
+    def list_agents(self) -> list[Agent]:
+        return self._query_models(Agent, "SELECT * FROM agents ORDER BY created_at")
+
+    def project_exists(self, project_id: str) -> bool:
+        """True if any agent, run or API key already uses this project id."""
+        return bool(self._query(
+            "SELECT 1 FROM agents WHERE project_id = ? UNION SELECT 1 FROM runs WHERE project_id = ? "
+            "UNION SELECT 1 FROM api_keys WHERE project_id = ? LIMIT 1", (project_id, project_id, project_id)))
+
+    def blob_visible_to_project(self, content_hash: str, project_id: str) -> bool:
+        """True if a run sent with a key of ``project_id`` recorded a file version with these contents."""
+        return bool(self._query(
+            "SELECT 1 FROM artifact_versions av JOIN run_sources rs ON av.run_id = rs.run_id "
+            "JOIN api_keys k ON rs.key_id = k.key_id WHERE av.content_hash = ? AND k.project_id = ? LIMIT 1",
+            (content_hash, project_id)))
+
+    # ---------------------------------------------------------------- fork jobs
+
+    def insert_fork_job(self, job: ForkJob) -> None:
+        self._insert("fork_jobs", self._to_row(job))
+
+    def get_fork_job(self, job_id: str) -> ForkJob | None:
+        rows = self._query("SELECT * FROM fork_jobs WHERE job_id = ?", (job_id,))
+        return self._from_row(ForkJob, rows[0] if rows else None)
+
+    def list_fork_jobs(self, project_id: str | None = None) -> list[ForkJob]:
+        if project_id is None:
+            return self._query_models(ForkJob, "SELECT * FROM fork_jobs ORDER BY created_at")
+        return self._query_models(ForkJob, "SELECT * FROM fork_jobs WHERE project_id = ? ORDER BY created_at",
+                                  (project_id,))
+
+    def claim_fork_job(self, project_id: str, worker: str, claimed_at: str) -> ForkJob | None:
+        """Atomically take the oldest queued job of a project for ``worker``."""
+        with self.transaction():
+            rows = self._query(
+                "SELECT job_id FROM fork_jobs WHERE project_id = ? AND status = ? ORDER BY created_at LIMIT 1",
+                (project_id, ForkJobStatus.QUEUED.value))
+            if not rows:
+                return None
+            job_id = rows[0]["job_id"]
+            self._update("fork_jobs", "job_id", job_id, {"status": ForkJobStatus.RUNNING.value,
+                                                         "claimed_at": claimed_at, "worker": worker})
+        return self.get_fork_job(job_id)
+
+    def finish_fork_job(self, job_id: str, status: ForkJobStatus, finished_at: str, error: str | None) -> None:
+        self._update("fork_jobs", "job_id", job_id,
+                     {"status": status.value, "finished_at": finished_at, "error": error})
+
+    # ---------------------------------------------------------- worker liveness
+
+    def touch_worker(self, project_id: str, worker: str, seen_at: str) -> None:
+        with self._lock:
+            self._conn.execute(
+                "INSERT INTO worker_heartbeats (project_id, worker, last_seen_at) VALUES (?, ?, ?) "
+                "ON CONFLICT(project_id) DO UPDATE SET worker = excluded.worker, last_seen_at = excluded.last_seen_at",
+                (project_id, worker, seen_at))
+            self._commit()
+
+    def worker_heartbeat(self, project_id: str) -> tuple[str, str] | None:
+        rows = self._query("SELECT worker, last_seen_at FROM worker_heartbeats WHERE project_id = ?", (project_id,))
+        return (rows[0]["worker"], rows[0]["last_seen_at"]) if rows else None

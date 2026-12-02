@@ -164,7 +164,7 @@ def test_blob_upload_is_verified(store):
         store_blob(store, "nothex", data)
 
 
-def test_dashboard_api_marks_remote_runs_and_refuses_to_fork_them(store, tmp_path):
+def test_dashboard_api_marks_remote_runs_and_queues_their_forks(store, tmp_path):
     from fastapi.testclient import TestClient
 
     from agentrace.server.app import create_app
@@ -187,19 +187,20 @@ def test_dashboard_api_marks_remote_runs_and_refuses_to_fork_them(store, tmp_pat
 
         checkpoint = store.db.list_checkpoints(remote)[0]
         r = client.post(f"/checkpoints/{checkpoint.checkpoint_id}/fork", json={"instruction": "x"})
-        assert r.status_code == 400 and "remote agent" in r.json()["error"]["message"]
-        r = client.post(f"/checkpoints/{checkpoint.checkpoint_id}/fork", json={"instruction": "x", "background": True})
-        assert r.status_code == 400
+        assert r.status_code == 200 and r.json()["mode"] == "worker"  # queued for the agent's worker
+        job = store.db.get_fork_job(r.json()["job_id"])
+        assert job.status.value == "queued" and job.project_id == PROJECT
+        assert store.db.get_run(r.json()["run_id"]) is None  # nothing ran on this server
 
 
-def test_remote_checkpoints_say_why_they_are_not_resumable(store, key, tmp_path):
+def test_remote_checkpoints_are_forked_by_a_worker(store, key, tmp_path):
     sink = record_demo(tmp_path)
     apply_batch(store, key, sink.batches(10_000)[0])
     q = TraceQueries(store)
     (first, *_) = q.list_checkpoints(_run_id(sink))
-    assert first.resumable is False and "remote agent" in first.not_resumable_reason
+    assert (first.resumable, first.fork_mode, first.worker_online) == (True, "worker", False)
     local = q.list_checkpoints(run_demo(store))[0]
-    assert local.resumable is True and local.not_resumable_reason is None
+    assert (local.resumable, local.fork_mode, local.worker_online) == (True, "local", None)
 
 
 def test_a_key_cannot_take_over_another_runs_event_by_reusing_its_id(store, tmp_path):

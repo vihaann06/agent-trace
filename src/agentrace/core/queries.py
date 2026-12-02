@@ -174,6 +174,10 @@ class CheckpointSummary(BaseModel):
     agent_state_keys: list[str]
     resumable: bool
     not_resumable_reason: str | None = None  # why resumable is False, for display
+    # local: this server runs the fork; worker: a remote run, forked by `agentrace worker` on the
+    # agent's machine (worker_online says whether one is polling right now)
+    fork_mode: Literal["local", "worker"] = "local"
+    worker_online: bool | None = None
 
 
 class ValidationSummary(BaseModel):
@@ -244,12 +248,13 @@ class TraceQueries:
         return RemoteSource(key_id=source.key_id, key_name=key.name if key else source.key_id,
                             first_received_at=source.first_received_at, last_received_at=source.last_received_at)
 
-    def list_run_items(self) -> list[RunListItem]:
-        """All runs with their event count, validation outcome, queued controls and remote source."""
+    def list_run_items(self, project_id: str | None = None) -> list[RunListItem]:
+        """Runs (all, or one project's) with their event count, validation outcome, queued controls
+        and remote source."""
         stats = self.db.run_stats()
         sources = self._remote_sources()
         items = []
-        for run in self.db.list_runs():
+        for run in self.db.list_runs(project_id):
             s = stats.get(run.run_id, {"events": 0, "validations": 0, "failed_validations": 0})
             validation = None
             if s["validations"]:
@@ -541,13 +546,18 @@ class TraceQueries:
     # -------------------------------------------------------------- checkpoints
 
     def list_checkpoints(self, run_id: str) -> list[CheckpointSummary]:
+        from agentrace.core.agents import worker_status
+        from agentrace.core.fork_jobs import remote_project
+
         run = self.get_run(run_id)
-        if self.db.get_run_source(run_id) is not None:
-            reason = "Sent by a remote agent. Forking remote runs is not supported yet."
-        elif run.adapter_name is None:
-            reason = "Run has no registered agent adapter, so it is not resumable."
+        project = remote_project(self.store, run_id)
+        mode = "worker" if project is not None else "local"
+        if run.adapter_name is None:
+            reason = ("The agent did not pass adapter=/adapter_name= to trace.run(), so it cannot be resumed."
+                      if mode == "worker" else "Run has no registered agent adapter, so it is not resumable.")
         else:
             reason = None
+        online = worker_status(self.store, project).online if project is not None else None
         out = []
         for c in self.db.list_checkpoints(run_id):
             ev = self.db.get_event(c.boundary_event_id)
@@ -563,6 +573,8 @@ class TraceQueries:
                     agent_state_keys=sorted(c.agent_state),
                     resumable=reason is None,
                     not_resumable_reason=reason,
+                    fork_mode=mode,
+                    worker_online=online,
                 )
             )
         return out

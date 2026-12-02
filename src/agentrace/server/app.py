@@ -19,6 +19,7 @@ import agentrace.demo  # noqa: F401  (registers the demo agent adapter for forks
 from agentrace import __version__
 from agentrace.core.queries import TraceQueries
 from agentrace.server.errors import install_error_handlers
+from agentrace.server.agent_routes import router as agent_router
 from agentrace.server.routes import router
 from agentrace.storage.home import Store
 
@@ -38,11 +39,14 @@ def load_adapter_modules(spec: str | None = None) -> list[str]:
     return names
 
 
-def create_app(home: str | Path | None = None, store: Store | None = None) -> FastAPI:
+def create_app(home: str | Path | None = None, store: Store | None = None, ingest_url: str | None = None) -> FastAPI:
+    """``ingest_url``: where remote agents reach this server's ingest API (shown in setup instructions;
+    also settable with AGENTRACE_PUBLIC_INGEST_URL). None if ingest is off."""
     load_adapter_modules()
     app = FastAPI(title="AgenTrace", version=__version__)
     app.state.store = store or Store.open(home)
     app.state.queries = TraceQueries(app.state.store)
+    app.state.ingest_url = os.environ.get("AGENTRACE_PUBLIC_INGEST_URL") or ingest_url
 
     origins = os.environ.get("AGENTRACE_CORS_ORIGINS", DEFAULT_CORS).split(",")
     app.add_middleware(
@@ -54,4 +58,5 @@ def create_app(home: str | Path | None = None, store: Store | None = None) -> Fa
 
     install_error_handlers(app)
     app.include_router(router)
+    app.include_router(agent_router)
     return app

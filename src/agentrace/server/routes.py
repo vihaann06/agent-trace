@@ -8,7 +8,7 @@ from fastapi import APIRouter, Query, Request
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel
 
-from agentrace.core import controls
+from agentrace.core import controls, fork_jobs
 from agentrace.core.launchers import LauncherInfo, get_launcher, list_launchers
 from agentrace.core.queries import (
     ArtifactContent,
@@ -72,9 +72,10 @@ def list_runs(request: Request, project_id: str | None = None) -> list[Run]:
 
 
 @router.get("/runs/overview")
-def list_run_items(request: Request) -> list[RunListItem]:
-    """Runs with event counts, validation outcome and queued controls (for the runs panel)."""
-    return _q(request).list_run_items()
+def list_run_items(request: Request, project_id: str | None = None) -> list[RunListItem]:
+    """Runs with event counts, validation outcome and queued controls (for the runs panel),
+    optionally only one project's (an agent's workspace)."""
+    return _q(request).list_run_items(project_id)
 
 
 @router.get("/runs/{run_id}")
@@ -250,6 +251,12 @@ def fork_checkpoint(request: Request, checkpoint_id: str, body: ForkRequest) -> 
     With ``background: true`` the branch runs in a thread and the response (status
     ``running``) comes back as soon as the new run exists, so it can be watched live."""
     store = _store(request)
+    checkpoint = store.db.get_checkpoint(checkpoint_id)
+    if checkpoint is not None and fork_jobs.remote_project(store, checkpoint.run_id) is not None:
+        job = fork_jobs.enqueue(store, checkpoint_id, body.instruction, body.adapter_name)
+        return ForkResult(run_id=job.run_id, parent_run_id=job.parent_run_id, checkpoint_id=checkpoint_id,
+                          workspace_path="", instruction=job.instruction, status=RunStatus.RUNNING,
+                          mode="worker", job_id=job.job_id)
     if body.background:
         checkpoint, parent, name, _ = check_forkable(store, checkpoint_id, body.adapter_name)
         run_id = new_id("run")

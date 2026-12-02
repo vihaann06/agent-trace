@@ -128,8 +128,9 @@ def serve(
     for warning in warnings_for(dashboard, ingest):
         print(f"WARNING: {warning}")
     store = Store.open(home)
-    servers = [_Server(uvicorn.Config(create_app(store=store), host=dashboard.host, port=dashboard.port,
-                                      log_level=log_level))]
+    ingest_url = f"http://{ingest.host}:{ingest.port}" if ingest is not None else None
+    servers = [_Server(uvicorn.Config(create_app(store=store, ingest_url=ingest_url), host=dashboard.host,
+                                      port=dashboard.port, log_level=log_level))]
     print(f"Dashboard API: http://{dashboard.host}:{dashboard.port}")
     if ingest is not None:
         servers.append(_Server(uvicorn.Config(create_ingest_app(store=store), host=ingest.host, port=ingest.port,

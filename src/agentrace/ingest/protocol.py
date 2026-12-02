@@ -12,7 +12,14 @@ POST    /v1/blobs/check              ``BlobCheckRequest`` -> ``BlobCheckResult``
 PUT     /v1/blobs/{sha256}           raw bytes -> ``BlobStored``
 POST    /v1/ingest                   ``IngestBatch`` -> ``IngestResult``
 GET     /v1/runs/{run_id}/controls   -> list of pending ``RunControl``
+GET     /v1/blobs/{sha256}           -> raw bytes (only contents the key's project recorded)
+GET     /v1/jobs/next?wait=<s>       -> ``ForkAssignment``, or 204 after ``wait`` s with no job
+POST    /v1/jobs/{job_id}/finish     ``JobFinish`` -> ``ForkJob``
 ======  ===========================  ===============================================
+
+``/v1/jobs/*`` are for ``agentrace worker``, which forks runs on the agent's machine
+(see ``agentrace.core.fork_jobs``); polling ``/v1/jobs/next`` also marks the worker online.
+Workers identify themselves with an ``X-AgenTrace-Worker`` header.
 
 A batch is an ordered list of records, applied in one transaction: all of it is
 stored or none of it is. Because sink writes are idempotent (see
@@ -108,6 +115,15 @@ class BlobCheckResult(_Wire):
 class BlobStored(_Wire):
     content_hash: str
     size_bytes: int
+
+
+class JobFinish(_Wire):
+    status: str  # "completed" | "failed"
+    error: str | None = None
+
+
+MAX_JOB_WAIT_S = 30
+WORKER_HEADER = "X-AgenTrace-Worker"
 
 
 class WhoAmI(_Wire):
