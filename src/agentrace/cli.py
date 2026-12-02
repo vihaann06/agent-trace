@@ -152,6 +152,16 @@ def cmd_sync(args: argparse.Namespace) -> int:
     return 1
 
 
+def cmd_worker(args: argparse.Namespace) -> int:
+    """For agent owners: run forks requested from the dashboard on this machine."""
+    import logging
+
+    from agentrace.sdk.worker import main as worker_main
+
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    return worker_main(args.adapter_module, args.home)
+
+
 def cmd_diagnose(args: argparse.Namespace) -> int:
     from agentrace.debugger.agent import main as diagnose_main
 
@@ -204,6 +214,13 @@ def build_parser() -> argparse.ArgumentParser:
                                        "(uses AGENTRACE_API_URL / AGENTRACE_API_KEY)")
     sync.add_argument("--timeout", type=float, default=120.0, help="seconds to keep trying (default: 120)")
     sync.set_defaults(func=cmd_sync)
+
+    worker = sub.add_parser("worker", help="run forks of this agent's runs, requested from the dashboard "
+                                           "(uses AGENTRACE_API_URL / AGENTRACE_API_KEY)")
+    worker.add_argument("--adapter-module", action="append", default=[],
+                        help="module that registers your agent's adapter (repeatable; default: "
+                             "$AGENTRACE_ADAPTER_MODULES)")
+    worker.set_defaults(func=cmd_worker)
 
     diag = sub.add_parser("diagnose", help="diagnose a failed run with the debugging agent")
     diag.add_argument("run_id")

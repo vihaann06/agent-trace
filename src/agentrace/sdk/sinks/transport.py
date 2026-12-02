@@ -17,7 +17,10 @@ from typing import TypeVar
 
 from pydantic import BaseModel, TypeAdapter
 
+from agentrace.core.fork_jobs import ForkAssignment
 from agentrace.ingest.protocol import (
+    WORKER_HEADER,
+    JobFinish,
     BlobCheckRequest,
     BlobCheckResult,
     BlobStored,
@@ -25,7 +28,7 @@ from agentrace.ingest.protocol import (
     IngestResult,
     WhoAmI,
 )
-from agentrace.models import RunControl
+from agentrace.models import ForkJob, RunControl
 
 M = TypeVar("M", bound=BaseModel)
 _CONTROLS = TypeAdapter(list[RunControl])
@@ -66,15 +69,18 @@ class IngestClient:
         self._api_key = api_key
 
     def _request(self, method: str, path: str, body: bytes | None = None,
-                 content_type: str = "application/json") -> bytes:
+                 content_type: str = "application/json", timeout: float | None = None,
+                 extra_headers: dict[str, str] | None = None) -> bytes:
+        """The response body (empty for 204 No Content)."""
         from agentrace import __version__
 
-        headers = {"Authorization": f"Bearer {self._api_key}", "User-Agent": f"agentrace-sdk/{__version__}"}
+        headers = {"Authorization": f"Bearer {self._api_key}", "User-Agent": f"agentrace-sdk/{__version__}",
+                   **(extra_headers or {})}
         if body is not None:
             headers["Content-Type"] = content_type
         request = urllib.request.Request(self.base_url + path, data=body, method=method, headers=headers)
         try:
-            with urllib.request.urlopen(request, timeout=self.timeout) as response:
+            with urllib.request.urlopen(request, timeout=timeout or self.timeout) as response:
                 return response.read()
         except urllib.error.HTTPError as exc:
             code, message = _error_detail(exc.read())
@@ -105,3 +111,17 @@ class IngestClient:
 
     def pending_controls(self, run_id: str) -> list[RunControl]:
         return _CONTROLS.validate_json(self._request("GET", f"/v1/runs/{run_id}/controls"))
+
+    # ---------------------------------------------------- agentrace worker
+
+    def get_blob(self, content_hash: str) -> bytes:
+        return self._request("GET", f"/v1/blobs/{content_hash}")
+
+    def next_job(self, wait: float, worker: str) -> ForkAssignment | None:
+        """Long-poll for a fork job; None if none arrived within ``wait`` seconds."""
+        raw = self._request("GET", f"/v1/jobs/next?wait={wait:g}", timeout=wait + self.timeout,
+                            extra_headers={WORKER_HEADER: worker})
+        return ForkAssignment.model_validate_json(raw) if raw.strip() else None
+
+    def finish_job(self, job_id: str, status: str, error: str | None = None) -> ForkJob:
+        return self._json(ForkJob, "POST", f"/v1/jobs/{job_id}/finish", JobFinish(status=status, error=error))

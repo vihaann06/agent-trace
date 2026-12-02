@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from typing import Callable
 
 from agentrace.core.artifacts import Workspace
 from agentrace.core.errors import InvalidRequestError
@@ -19,13 +20,19 @@ from agentrace.storage.home import Store
 
 
 def restore_workspace(store: Store, manifest: WorkspaceManifest, target: str | Path) -> Path:
+    return restore_files(manifest, target, store.blobs.get)
+
+
+def restore_files(manifest: WorkspaceManifest, target: str | Path, get_blob: Callable[[str], bytes]) -> Path:
+    """Rebuild ``manifest`` in the empty directory ``target``, reading contents with ``get_blob``
+    (the local blob store, or a remote server's for ``agentrace worker``)."""
     target = Path(target)
     if target.exists() and any(target.iterdir()):
         raise InvalidRequestError(f"restore target must be empty or absent: {target}")
     ws = Workspace(target)  # creates the directory
     for path, entry in sorted(manifest.entries.items()):
         rel = ws.resolve(path)  # rejects traversal even if a manifest was tampered with
-        data = store.blobs.get(entry.content_hash)
+        data = get_blob(entry.content_hash)
         if sha256_bytes(data) != entry.content_hash:
             raise RuntimeError(f"blob corrupted for {path}: {entry.content_hash}")
         dest = ws.root / rel
