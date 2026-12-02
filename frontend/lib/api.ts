@@ -7,6 +7,11 @@ import type {
   FileHistory,
   ForkResult,
   LauncherInfo,
+  AgentDetail,
+  AgentSummary,
+  CreatedAgent,
+  ForkJobView,
+  Me,
   Run,
   RunControl,
   RunListItem,
@@ -57,7 +62,17 @@ const enc = encodeURIComponent;
 
 export const api = {
   runs: () => request<Run[]>("/runs"),
-  runsOverview: () => request<RunListItem[]>("/runs/overview"),
+  runsOverview: (projectId?: string) =>
+    request<RunListItem[]>(projectId ? `/runs/overview?project_id=${enc(projectId)}` : "/runs/overview"),
+  run: (runId: string) => request<Run>(`/runs/${enc(runId)}`),
+  me: () => request<Me>("/me"),
+  agents: () => request<AgentSummary[]>("/agents"),
+  agent: (agentId: string) => request<AgentDetail>(`/agents/${enc(agentId)}`),
+  createAgent: (name: string, description: string) =>
+    request<CreatedAgent>("/agents", { method: "POST", body: JSON.stringify({ name, description }) }),
+  regenerateKey: (agentId: string) => request<CreatedAgent>(`/agents/${enc(agentId)}/keys`, { method: "POST" }),
+  forkJob: (jobId: string) => request<ForkJobView>(`/fork-jobs/${enc(jobId)}`),
+  cancelForkJob: (jobId: string) => request<ForkJobView>(`/fork-jobs/${enc(jobId)}/cancel`, { method: "POST" }),
   controls: (runId: string) => request<RunControl[]>(`/runs/${enc(runId)}/controls`),
   sendMessage: (runId: string, text: string) =>
     request<RunControl>(`/runs/${enc(runId)}/messages`, { method: "POST", body: JSON.stringify({ text }) }),

@@ -170,6 +170,9 @@ export interface CheckpointSummary {
   agent_state_keys: string[];
   resumable: boolean;
   not_resumable_reason: string | null;
+  /** local: this server forks it; worker: a remote run, forked by `agentrace worker` on the agent's machine */
+  fork_mode: "local" | "worker";
+  worker_online: boolean | null;
 }
 
 export interface NodeRef {
@@ -228,4 +231,88 @@ export interface ForkResult {
   instruction: string | null;
   status: RunStatus;
   error: string | null;
+  mode: "local" | "worker";
+  job_id: string | null;
+}
+
+// ---------------------------------------------------------------- agents
+
+export interface Me {
+  name: string;
+  mode: string;
+}
+
+export interface Agent {
+  agent_id: string;
+  name: string;
+  project_id: string;
+  description: string;
+  created_at: string;
+}
+
+export interface ApiKeyInfo {
+  key_id: string;
+  project_id: string;
+  name: string;
+  created_at: string;
+  last_used_at: string | null;
+  revoked_at: string | null;
+}
+
+export interface WorkerStatus {
+  online: boolean;
+  worker: string | null;
+  last_seen_at: string | null;
+}
+
+export interface AgentSummary {
+  agent: Agent;
+  /** waiting: no run yet · connected: has runs · live: a run is in progress */
+  status: "waiting" | "connected" | "live";
+  run_count: number;
+  live_runs: number;
+  last_run_at: string | null;
+  active_key: ApiKeyInfo | null;
+  worker: WorkerStatus;
+}
+
+export interface CreatedAgent {
+  summary: AgentSummary;
+  /** the full API key: returned once, never again */
+  api_key: string;
+}
+
+export interface SetupInfo {
+  project_id: string;
+  /** where remote agents send runs; null if this server was started without the ingest API */
+  ingest_url: string | null;
+  install: { label: string; command: string }[];
+  worker_command: string;
+}
+
+export interface AgentDetail {
+  summary: AgentSummary;
+  setup: SetupInfo;
+}
+
+export interface ForkJob {
+  job_id: string;
+  project_id: string;
+  checkpoint_id: string;
+  parent_run_id: string;
+  run_id: string;
+  adapter_name: string;
+  instruction: string | null;
+  status: "queued" | "running" | "completed" | "failed" | "cancelled";
+  created_at: string;
+  claimed_at: string | null;
+  finished_at: string | null;
+  worker: string | null;
+  error: string | null;
+}
+
+export interface ForkJobView {
+  job: ForkJob;
+  worker_online: boolean;
+  run_started: boolean;
 }

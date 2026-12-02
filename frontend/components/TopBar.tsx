@@ -1,16 +1,26 @@
 "use client";
 
 import type { RunSummary } from "@/lib/types";
+import { Breadcrumbs, type Crumb, HEADER_H, UserMenu } from "./shell";
 import { Button, StatusBadge, shortId } from "./ui";
 
 export default function TopBar({
   summary,
+  crumbs,
+  actions,
   onSelectRun,
   onShowRunInfo,
   onOpenNode,
   runInfoOpen,
+  markRemote = true,
 }: {
   summary: RunSummary | null;
+  /** badge runs sent by remote agents (pointless in an agent's workspace, where all are) */
+  markRemote?: boolean;
+  /** where this run view sits (e.g. Agents / Support bot); defaults to the run's project */
+  crumbs?: Crumb[];
+  /** extra buttons on the right (e.g. the agent's setup) */
+  actions?: React.ReactNode;
   onSelectRun: (runId: string) => void;
   onShowRunInfo: () => void;
   onOpenNode: (nodeId: string) => void;
@@ -20,12 +30,10 @@ export default function TopBar({
   const validations = summary?.validations ?? [];
   const failedValidation = validations.find((v) => v.status === "failed");
   return (
-    <header className="flex h-11 shrink-0 items-center gap-3 border-b border-zinc-200 bg-white px-3">
-      <span className="font-semibold tracking-tight">AgenTrace</span>
+    <header style={{ height: HEADER_H }} className="flex shrink-0 items-center gap-3 border-b border-zinc-200 bg-white px-3">
+      <Breadcrumbs crumbs={crumbs ?? (run ? [{ label: run.project_id }] : [])} />
       {run && (
         <>
-          <span className="text-zinc-300">/</span>
-          <span className="font-medium text-zinc-700">{run.project_id}</span>
           <span className="font-mono text-[11.5px] text-zinc-400">{shortId(run.run_id)}</span>
           {run.status === "running" && (
             <span className="flex items-center gap-1.5 rounded border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[11px] font-medium text-amber-700">
@@ -48,7 +56,7 @@ export default function TopBar({
               />
             </button>
           )}
-          {summary?.remote && (
+          {markRemote && summary?.remote && (
             <span
               title={`Sent by a remote agent with the API key “${summary.remote.key_name}” (${summary.remote.key_id})`}
               className="rounded bg-sky-50 px-1.5 py-0.5 text-[12px] font-medium text-sky-700"
@@ -65,13 +73,17 @@ export default function TopBar({
               </button>
             </span>
           )}
-          <div className="ml-auto">
-            <Button variant={runInfoOpen ? "primary" : "default"} onClick={onShowRunInfo} title="Task, validations, files and checkpoints">
-              Run info
-            </Button>
-          </div>
         </>
       )}
+      <div className="ml-auto flex items-center gap-2">
+        {run && (
+          <Button variant={runInfoOpen ? "primary" : "default"} onClick={onShowRunInfo} title="Task, validations, files and checkpoints">
+            Run info
+          </Button>
+        )}
+        {actions}
+        <UserMenu />
+      </div>
     </header>
   );
 }
