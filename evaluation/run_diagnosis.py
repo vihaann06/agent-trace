@@ -74,6 +74,7 @@ def diagnose(store: Store, case: dict, condition: str, model: str) -> dict:
         "confidence": diag.confidence if diag else None, "explanation": diag.explanation if diag else None,
         "cost_usd": round(client.total_cost_usd, 5) if client else None,
         "requests": client.requests if client else None,
+        "cached_tokens": client.cached_tokens if client else None,
         "input_tokens": metrics.input_tokens if metrics else None, "output_tokens": metrics.output_tokens if metrics else None,
         "turns": metrics.turns if metrics else None, "tool_calls": metrics.tool_calls if metrics else None,
         "trace_chars": metrics.response_chars if metrics else None,

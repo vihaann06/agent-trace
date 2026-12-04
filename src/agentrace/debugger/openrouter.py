@@ -78,7 +78,8 @@ def _in_flight_budget(exc: Any) -> bool:
 
 
 class OpenRouterAnthropic:
-    def __init__(self, api_key: str | None = None, reasoning_effort: str | None = "high", timeout: float = 600):
+    def __init__(self, api_key: str | None = None, reasoning_effort: str | None = "high", timeout: float = 600,
+                 prompt_cache: bool = True):
         import openai
 
         key = api_key or os.environ.get("OPENROUTER_API_KEY")
@@ -86,8 +87,10 @@ class OpenRouterAnthropic:
             raise RuntimeError("set OPENROUTER_API_KEY (or ANTHROPIC_API_KEY to use Anthropic directly)")
         self._client = openai.OpenAI(base_url=BASE_URL, api_key=key, timeout=timeout, max_retries=3)
         self.reasoning_effort = reasoning_effort
+        self.prompt_cache = prompt_cache
         self.total_cost_usd = 0.0
         self.requests = 0
+        self.cached_tokens = 0  # input tokens read from the prompt cache (billed at a tenth)
         self.rate_limited_s = 0.0  # time spent waiting out 429s (not the model's time)
         self.beta = SimpleNamespace(messages=SimpleNamespace(create=self.create))
         self.messages = self.beta.messages
@@ -97,6 +100,10 @@ class OpenRouterAnthropic:
         extra: dict[str, Any] = {"usage": {"include": True}}
         if self.reasoning_effort:
             extra["reasoning"] = {"effort": self.reasoning_effort}
+        if self.prompt_cache and any(m["role"] == "assistant" for m in messages):
+            # from the second turn on, cache the conversation so far (the next turn re-reads it at
+            # a tenth of the price); a first turn is often the only one, and writing costs 25% more
+            extra["cache_control"] = {"type": "ephemeral"}
         request = dict(
             model=openrouter_model(model), max_tokens=max_tokens,
             messages=[{"role": "system", "content": system}, *_to_openai(messages)],
@@ -107,6 +114,7 @@ class OpenRouterAnthropic:
         response = self._with_rate_limit_retries(request)
         self.requests += 1
         usage = response.usage
+        self.cached_tokens += getattr(getattr(usage, "prompt_tokens_details", None), "cached_tokens", None) or 0
         self.total_cost_usd += float(getattr(usage, "cost", None) or (usage.model_extra or {}).get("cost") or 0.0)
         choice = response.choices[0]
         msg = choice.message
