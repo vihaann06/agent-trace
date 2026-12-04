@@ -166,7 +166,7 @@ def cmd_raw_trace(args: argparse.Namespace) -> int:
     """Print a run's raw trace: what the debugger sees in the raw evaluation condition."""
     from agentrace.debugger.raw_trace import export_raw_trace, render
 
-    trace = export_raw_trace(Store.open(args.home), args.run_id)
+    trace = export_raw_trace(Store.open(args.home), args.run_id, diffs=args.diffs)
     print(trace.model_dump_json(indent=2) if args.json else render(trace))
     return 0
 
@@ -235,6 +235,7 @@ def build_parser() -> argparse.ArgumentParser:
                                            "what the debugger sees in the raw evaluation condition")
     raw.add_argument("run_id")
     raw.add_argument("--json", action="store_true", help="structured JSON instead of one line per event")
+    raw.add_argument("--diffs", action="store_true", help="add each event's workspace file diffs (raw_diffs condition)")
     raw.set_defaults(func=cmd_raw_trace)
 
     diag = sub.add_parser("diagnose", help="diagnose a failed run with the debugging agent")
@@ -243,9 +244,10 @@ def build_parser() -> argparse.ArgumentParser:
                       help="scripted = deterministic demo heuristic; llm = Claude via native tool use")
     diag.add_argument("--model", default=None, help="LLM model id (default: claude-opus-5-5)")
     diag.add_argument("--allow-fork", action="store_true", help="authorize the fork_checkpoint tool")
-    diag.add_argument("--condition", choices=["graph", "raw"], default="graph",
-                      help="llm mode: graph = AgenTrace's tools; raw = only the run's raw trace in the prompt "
-                           "(evaluation baseline; see `agentrace raw-trace`)")
+    diag.add_argument("--condition", choices=["graph", "raw", "raw_diffs"], default="graph",
+                      help="llm mode: graph = AgenTrace's tools; raw = only the run's raw trace in the prompt; "
+                           "raw_diffs = the raw trace plus each event's file diffs (evaluation baselines; see "
+                           "`agentrace raw-trace`)")
     diag.set_defaults(func=cmd_diagnose)
 
     return p

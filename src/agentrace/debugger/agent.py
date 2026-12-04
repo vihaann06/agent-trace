@@ -56,7 +56,7 @@ class DiagnosisResult(BaseModel):
     run_id: str
     # graph: AgenTrace's tools (dependency graph, files, diffs); raw: only the run's raw trace in the
     # prompt, as conventional tracing would show it (evaluation baseline, debugger/raw_trace.py)
-    condition: Literal["graph", "raw"] = "graph"
+    condition: Literal["graph", "raw", "raw_diffs"] = "graph"
     diagnosis: Diagnosis | None
     metrics: DiagnosisMetrics
     error: str | None = None
@@ -223,6 +223,15 @@ You are given the run's trace: its task, its status, and its events in order. Ea
 The root cause must be one of the run's model calls or tool calls: not the task statement, an agent start/end marker, or the validation itself.
 When done, call submit_diagnosis exactly once."""
 
+# raw_diffs: the raw trace plus each event's file diffs (like a git commit after every step)
+RAW_DIFFS_SYSTEM_PROMPT = RAW_SYSTEM_PROMPT.replace(
+    "with its inputs, outputs and error.",
+    "with its inputs, outputs and error. An event that changed files in the workspace also lists them under "
+    "workspace_changes, each with a unified diff (observed by diffing the workspace after every event, like a git "
+    "commit after each step).",
+)
+assert RAW_DIFFS_SYSTEM_PROMPT != RAW_SYSTEM_PROMPT
+
 # no artifact or checkpoint fields: the raw trace has neither
 RAW_SUBMIT_TOOL: dict[str, Any] = {
     "name": "submit_diagnosis",
@@ -239,11 +248,12 @@ RAW_SUBMIT_TOOL: dict[str, Any] = {
 
 class LLMDebugger:
     def __init__(self, toolbox: DebugToolbox, model: str | None = None, client: Any = None, max_turns: int = 30,
-                 condition: Literal["graph", "raw"] = "graph"):
+                 condition: Literal["graph", "raw", "raw_diffs"] = "graph"):
         """``condition="raw"``: the evaluation baseline. The model gets the run's raw trace in its
-        prompt and no trace tools, only submit_diagnosis; the toolbox is used only to read the store."""
-        if condition not in ("graph", "raw"):
-            raise ValueError(f"condition must be 'graph' or 'raw', not {condition!r}")
+        prompt and no trace tools, only submit_diagnosis; the toolbox is used only to read the store.
+        ``condition="raw_diffs"``: the same, with each event's workspace file diffs in the trace."""
+        if condition not in ("graph", "raw", "raw_diffs"):
+            raise ValueError(f"condition must be 'graph', 'raw' or 'raw_diffs', not {condition!r}")
         self.tb = toolbox
         self.model = model or os.environ.get("AGENTRACE_DEBUG_MODEL") or DEFAULT_MODEL
         self.client = client
@@ -267,10 +277,10 @@ class LLMDebugger:
     def _setup(self, run_id: str, failure_hint: str | None):
         """(system prompt, tools, first user message, metrics function) for this condition."""
         hint = f" Observed failure: {failure_hint}" if failure_hint else ""
-        if self.condition == "raw":
+        if self.condition in ("raw", "raw_diffs"):
             from agentrace.debugger.raw_trace import export_raw_trace, render
 
-            trace = export_raw_trace(self.tb.store, run_id)
+            trace = export_raw_trace(self.tb.store, run_id, diffs=self.condition == "raw_diffs")
             text = render(trace)
             total = len(trace.events)
 
@@ -279,7 +289,8 @@ class LLMDebugger:
                                         total_events=total, fraction_inspected=1.0 if total else 0.0, **extra)
 
             prompt = f"Diagnose run {run_id}.{hint}\n\n<trace>\n{text}\n</trace>"
-            return RAW_SYSTEM_PROMPT, [RAW_SUBMIT_TOOL], prompt, metrics
+            system = RAW_DIFFS_SYSTEM_PROMPT if self.condition == "raw_diffs" else RAW_SYSTEM_PROMPT
+            return system, [RAW_SUBMIT_TOOL], prompt, metrics
         tools = [dict(t) for t in TOOL_SPECS if self.tb.allow_fork or t["name"] != "fork_checkpoint"] + [SUBMIT_TOOL]
         return SYSTEM_PROMPT, tools, f"Diagnose run {run_id}.{hint}", lambda **extra: _metrics(self.tb, run_id, **extra)
 
@@ -331,7 +342,7 @@ class LLMDebugger:
                         content, is_error = "Diagnosis recorded.", False
                     except ValidationError as exc:
                         content, is_error = f"Invalid diagnosis: {exc}", True
-                elif self.condition == "raw":  # only submit_diagnosis exists in this condition
+                elif self.condition != "graph":  # only submit_diagnosis exists in the raw conditions
                     content, is_error = f"Unknown tool {block.name!r}; call submit_diagnosis.", True
                 else:
                     payload = self.tb.call(block.name, block.input)

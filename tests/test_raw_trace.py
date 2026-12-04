@@ -37,12 +37,48 @@ def test_raw_trace_has_every_event_and_no_graph_information(store, failed_and_fo
         dumped = trace.model_dump()
         assert set(dumped) == {"run_id", "task", "status", "started_at", "completed_at", "error", "events"}
         assert set(dumped["events"][0]) == {"event_id", "sequence_number", "type", "name", "agent", "parent_span",
-                                            "status", "started_at", "completed_at", "inputs", "outputs", "error"}
+                                            "status", "started_at", "completed_at", "inputs", "outputs", "error",
+                                            "workspace_changes"}
+        assert all(e.workspace_changes is None for e in trace.events)  # no file information in raw
     failed = export_raw_trace(store, failed_and_fork[0])
     (validation,) = [e for e in failed.events if e.type == "validation"]
     assert validation.status == "failed" and validation.outputs["passed"] is False  # the failure is visible
     dedupe = next(e for e in failed.events if e.name == "deduplicate")
     assert dedupe.inputs["key"] == "customer_id"  # the evidence a debugger needs is still there
+
+
+def test_raw_diffs_adds_each_events_file_diffs_and_nothing_else(store, failed_and_fork):
+    run_id = failed_and_fork[0]
+    raw, with_diffs = export_raw_trace(store, run_id), export_raw_trace(store, run_id, diffs=True)
+    assert [e.model_dump(exclude={"workspace_changes"}) for e in raw.events] == \
+        [e.model_dump(exclude={"workspace_changes"}) for e in with_diffs.events]
+    text = render(with_diffs)
+    assert not GRAPH_IDS.search(text)
+    for word in ("READ_FROM", "WROTE", "content_hash", "artifact_version"):
+        assert word not in text
+    writers = {v.produced_by_event_id for v in store.db.list_artifact_versions(run_id=run_id) if v.produced_by_event_id}
+    changed = [e for e in with_diffs.events if e.workspace_changes]
+    assert changed and {e.event_id for e in changed} <= writers
+    for e in changed:
+        for c in e.workspace_changes:
+            assert c["change"] in ("created", "modified", "deleted")
+            assert c["diff"].startswith(f"--- a/{c['path']}\n+++ b/{c['path']}\n")
+
+
+def test_raw_diffs_condition_uses_its_own_prompt(store, failed_and_fork):
+    from agentrace.debugger.agent import RAW_DIFFS_SYSTEM_PROMPT
+
+    run_id = failed_and_fork[0]
+    seen = {}
+
+    def submit(req):
+        seen.update(req)
+        return [_block(type="tool_use", id="t1", name="submit_diagnosis", input={
+            "root_cause_event_id": "evt_x", "explanation": "x", "evidence_event_ids": [], "confidence": "low"})], "tool_use"
+
+    result = LLMDebugger(DebugToolbox(store), client=FakeClient([submit]), condition="raw_diffs").diagnose(run_id)
+    assert seen["system"] == RAW_DIFFS_SYSTEM_PROMPT and seen["tools"] == [RAW_SUBMIT_TOOL]
+    assert "workspace_changes" in seen["messages"][0]["content"] and result.condition == "raw_diffs"
 
 
 def test_raw_condition_gives_the_trace_and_only_the_submit_tool(store, failed_and_fork):

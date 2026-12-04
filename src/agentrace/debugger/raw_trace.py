@@ -12,10 +12,17 @@ and timing (and the span it is nested in). It sees none of what AgenTrace adds o
 What the agent itself saw or produced stays: tool inputs and results (including file text
 a read tool returned), model replies and reasoning, validation results. Event ids stay too,
 so a diagnosis made from the raw trace is scored against the same ground truth.
+
+The "raw_diffs" condition (``export_raw_trace(..., diffs=True)``) adds one thing: after each
+event, the workspace files it changed, as unified diffs: what committing the workspace to git
+after every step and running ``git diff`` would give. It holds the same file changes AgenTrace
+records, without the graph (no edges, no artifact or checkpoint ids, no read tracking), so
+comparing it with the graph condition isolates what AgenTrace's queries add over the data.
 """
 
 from __future__ import annotations
 
+import difflib
 import json
 from datetime import datetime
 from typing import Any
@@ -40,6 +47,13 @@ class RawEvent(BaseModel):
     inputs: Any = None
     outputs: Any = None
     error: str | None = None
+    workspace_changes: list[dict[str, str]] | None = None  # raw_diffs only: files this event changed
+
+
+class FileChange(BaseModel):
+    path: str
+    change: str  # created | modified | deleted
+    diff: str
 
 
 class RawTrace(BaseModel):
@@ -62,14 +76,42 @@ def _inputs(event: Event) -> Any:
     return inputs
 
 
-def export_raw_trace(store: Store, run_id: str) -> RawTrace:
+def _text(store: Store, content_hash: str | None) -> list[str] | None:
+    if content_hash is None:
+        return None
+    data = store.blobs.get(content_hash)
+    try:
+        return data.decode("utf-8").splitlines(keepends=True)
+    except UnicodeDecodeError:
+        return [f"(binary file, {len(data)} bytes)\n"]
+
+
+def workspace_changes(store: Store, run_id: str) -> dict[str, list[FileChange]]:
+    """Per event: the files it changed, each as a unified diff against the file just before."""
+    current: dict[str, str | None] = {}  # path -> content hash, as the run went
+    changes: dict[str, list[FileChange]] = {}
+    for v in store.db.list_artifact_versions(run_id=run_id):  # in the order they were recorded
+        before = current.get(v.path)
+        current[v.path] = v.content_hash
+        if v.produced_by_event_id is None or before == v.content_hash:
+            continue  # the run's starting files, or an unchanged rewrite
+        old, new = _text(store, before), _text(store, v.content_hash)
+        kind = "created" if old is None else "deleted" if new is None else "modified"
+        diff = "".join(difflib.unified_diff(old or [], new or [], f"a/{v.path}", f"b/{v.path}"))
+        changes.setdefault(v.produced_by_event_id, []).append(FileChange(path=v.path, change=kind, diff=diff))
+    return changes
+
+
+def export_raw_trace(store: Store, run_id: str, diffs: bool = False) -> RawTrace:
     run = store.db.get_run(run_id)
     if run is None:
         raise NotFoundError(f"run not found: {run_id}")
+    changes = workspace_changes(store, run_id) if diffs else {}
     events = [
         RawEvent(event_id=e.event_id, sequence_number=e.sequence_number, type=e.event_type.value, name=e.name,
                  agent=e.agent_id, parent_span=e.parent_event_id, status=e.status.value, started_at=e.started_at,
-                 completed_at=e.completed_at, inputs=_inputs(e), outputs=e.outputs, error=e.error)
+                 completed_at=e.completed_at, inputs=_inputs(e), outputs=e.outputs, error=e.error,
+                 workspace_changes=[c.model_dump() for c in changes[e.event_id]] if e.event_id in changes else None)
         for e in store.db.list_events(run_id)
     ]
     return RawTrace(run_id=run.run_id, task=run.task, status=run.status.value, started_at=run.started_at,
