@@ -69,7 +69,10 @@ def main() -> int:
     p = argparse.ArgumentParser()
     p.add_argument("--results", type=Path, default=Path.home() / "coding-agent-demo" / "eval" / "h2" / "results.jsonl")
     args = p.parse_args()
-    rows = [r for r in map(json.loads, args.results.read_text().splitlines()) if not r.get("error")]
+    every = list(map(json.loads, args.results.read_text().splitlines()))
+    rows = [r for r in every if not r.get("error")]
+    redone = {(r["case_id"], r["arm"], r["trial"]) for r in rows}
+    lost = sorted({(r["case_id"], r["arm"], r["trial"]) for r in every if r.get("error")} - redone)
     OUT.mkdir(parents=True, exist_ok=True)
     shutil.copy(args.results, OUT / "results.jsonl")
 
@@ -118,7 +121,10 @@ def main() -> int:
               "would send the fork to the wrong checkpoint; a restart is insensitive to that.",
               "- Token cost grows with context, so a fork from mid-run saves less money than steps: its first "
               "model call already carries the whole conversation up to the checkpoint.",
-              "- Selective recovery (MVP 4) was not tested."]
+              "- Selective recovery (MVP 4) was not tested.",
+              f"- {len(lost)} recoveries could not run: OpenRouter refused requests when the account's credit ran "
+              "low (402, not a recovery failure): " + ", ".join(f"{c} {a} t{t}" for c, a, t in lost) + ". They are "
+              "excluded, so some cases have one trial per arm."]
     (OUT / "report.md").write_text("\n".join(lines) + "\n")
     print("\n".join(lines))
     return 0
