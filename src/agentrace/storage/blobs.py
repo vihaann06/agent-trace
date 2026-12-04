@@ -66,3 +66,16 @@ class BlobStore:
         if not path.exists():
             raise KeyError(f"blob not found: {content_hash}")
         return path.read_bytes()
+
+    def all_hashes(self) -> list[str]:
+        return [p.parent.name + p.name for p in self.root.glob("??/*") if p.is_file() and not p.name.startswith(".")]
+
+    def delete(self, content_hash: str) -> int:
+        """Remove a blob; returns the bytes freed (0 if it was not there)."""
+        path = self._path(content_hash)
+        try:
+            size = path.stat().st_size
+            path.unlink()
+            return size
+        except FileNotFoundError:
+            return 0

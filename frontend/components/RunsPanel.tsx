@@ -27,11 +27,13 @@ function RunRow({
   depth,
   selected,
   onSelect,
+  markRemote,
 }: {
   item: RunListItem;
   depth: number;
   selected: boolean;
   onSelect: (id: string) => void;
+  markRemote: boolean;
 }) {
   const r = item.run;
   return (
@@ -53,7 +55,7 @@ function RunRow({
         <span className={`block truncate text-[10.5px] ${selected ? "text-zinc-300" : "text-zinc-400"}`}>
           {when(r.started_at)} · {item.event_count} events
           {r.status === "stopped" && " · stopped"}
-          {item.remote && <span title={`Sent by a remote agent with the key “${item.remote.key_name}”`}> · remote</span>}
+          {markRemote && item.remote && <span title={`Sent by a remote agent with the key “${item.remote.key_name}”`}> · remote</span>}
         </span>
       </span>
     </button>
@@ -64,6 +66,8 @@ export default function RunsPanel({
   items,
   selectedRunId,
   launchers,
+  canLaunch = true,
+  markRemote = true,
   launching,
   collapsed,
   onSelect,
@@ -73,6 +77,8 @@ export default function RunsPanel({
   items: RunListItem[];
   selectedRunId: string | null;
   launchers: LauncherInfo[];
+  canLaunch?: boolean;
+  markRemote?: boolean;
   launching: boolean;
   collapsed: boolean;
   onSelect: (id: string) => void;
@@ -116,7 +122,7 @@ export default function RunsPanel({
   for (const r of roots) if (!projects.includes(r.run.project_id)) projects.push(r.run.project_id);
 
   const renderTree = (item: RunListItem, depth: number): React.ReactNode[] => [
-    <RunRow key={item.run.run_id} item={item} depth={depth} selected={item.run.run_id === selectedRunId} onSelect={onSelect} />,
+    <RunRow key={item.run.run_id} item={item} depth={depth} selected={item.run.run_id === selectedRunId} onSelect={onSelect} markRemote={markRemote} />,
     ...(children.get(item.run.run_id) ?? [])
       .sort((a, b) => a.run.started_at.localeCompare(b.run.started_at))
       .flatMap((c) => renderTree(c, depth + 1)),
@@ -127,13 +133,15 @@ export default function RunsPanel({
       <div className="relative flex h-10 shrink-0 items-center justify-between border-b border-zinc-200 pl-3 pr-1.5">
         <span className="text-[10.5px] font-semibold uppercase tracking-wider text-zinc-500">Runs</span>
         <div className="flex items-center gap-0.5">
-          <button
-            onClick={() => setMenuOpen((o) => !o)}
-            disabled={launching || launchers.length === 0}
-            className="rounded border border-zinc-300 bg-white px-2 py-0.5 text-[11.5px] font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-50"
-          >
-            {launching ? "Starting…" : "+ New run"}
-          </button>
+          {canLaunch && (
+            <button
+              onClick={() => setMenuOpen((o) => !o)}
+              disabled={launching || launchers.length === 0}
+              className="rounded border border-zinc-300 bg-white px-2 py-0.5 text-[11.5px] font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-50"
+            >
+              {launching ? "Starting…" : "+ New run"}
+            </button>
+          )}
           <button
             onClick={onToggle}
             title="Hide runs"

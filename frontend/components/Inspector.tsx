@@ -12,6 +12,7 @@ import type {
   RunSummary,
   TraceEvent,
 } from "@/lib/types";
+import { CompareSection, DeleteRun, DiagnosisSection, type SuggestFork } from "./RunInsights";
 import { Json, Mono, Section, StatusBadge, TypePill, durationMs, formatBytes, preview, shortId } from "./ui";
 
 type Navigate = (nodeId: string, runId?: string) => void;
@@ -406,15 +407,22 @@ function ArtifactInspector({
 function RunOverview({
   summary,
   checkpoints,
+  events,
   onNavigate,
   onBack,
+  onSuggestFork,
+  onRunDeleted,
 }: {
   summary: RunSummary;
   checkpoints: CheckpointSummary[];
+  events: TraceEvent[];
   onNavigate: Navigate;
   onBack: () => void;
+  onSuggestFork?: SuggestFork;
+  onRunDeleted?: () => void;
 }) {
   const run = summary.run;
+  const failed = run.status === "failed" || summary.validations.some((v) => v.status === "failed");
   return (
     <>
       <div className="border-b border-zinc-100 px-3 pb-3 pt-3">
@@ -449,6 +457,16 @@ function RunOverview({
           </button>
         ))}
       </Section>
+      {run.parent_run_id && run.forked_from_checkpoint_id && <CompareSection runId={run.run_id} onNavigate={onNavigate} />}
+      {failed && run.status !== "running" && (
+        <DiagnosisSection
+          runId={run.run_id}
+          events={events}
+          checkpoints={checkpoints}
+          onNavigate={onNavigate}
+          onSuggestFork={onSuggestFork}
+        />
+      )}
       <Section
         title="Final files"
         collapsible
@@ -497,6 +515,9 @@ function RunOverview({
             </Row>
           )}
         </div>
+        {onRunDeleted && run.status !== "running" && (
+          <DeleteRun runId={run.run_id} forks={summary.child_run_ids.length} onDeleted={onRunDeleted} />
+        )}
       </Section>
     </>
   );
@@ -513,6 +534,8 @@ export default function Inspector({
   refreshKey,
   sliceControls,
   forkPanel,
+  onSuggestFork,
+  onRunDeleted,
 }: {
   runId: string;
   summary: RunSummary | null;
@@ -524,6 +547,8 @@ export default function Inspector({
   refreshKey: number;
   sliceControls?: React.ReactNode;
   forkPanel?: (checkpoint: CheckpointSummary) => React.ReactNode;
+  onSuggestFork?: SuggestFork;
+  onRunDeleted?: () => void;
 }) {
   const [eventDetail, setEventDetail] = useState<EventDetail | null>(null);
   const [artifact, setArtifact] = useState<ArtifactVersion | null>(null);
@@ -566,7 +591,15 @@ export default function Inspector({
         </div>
       )}
       {!nodeId && summary && (
-        <RunOverview summary={summary} checkpoints={checkpoints} onNavigate={onNavigate} onBack={onBack} />
+        <RunOverview
+          summary={summary}
+          checkpoints={checkpoints}
+          events={events}
+          onNavigate={onNavigate}
+          onBack={onBack}
+          onSuggestFork={onSuggestFork}
+          onRunDeleted={onRunDeleted}
+        />
       )}
       {nodeId && eventDetail && eventDetail.event.event_id === nodeId && (
         <EventInspector

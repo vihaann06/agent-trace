@@ -142,3 +142,44 @@ Phase 1 and 2 of letting other people's agents send runs to this server. The tag
   - rate limiting;
   - accounts;
   - hosting.
+
+## Agents UI and forking remote runs (branch `productionize`)
+
+- **Agents.** In the dashboard, an agent is a name plus one project and its API key.
+  - **New agent** shows the key once (it is handed to the page through `sessionStorage`, never the URL), plus a setup guide filled in with this server's ingest URL and the agent's project.
+  - The page waits live for the first run, then switches to the agent's workspace: the run view scoped to its project. **Setup & key** reopens the guide and can regenerate the key.
+  - The home page lists agents (waiting, connected or live; run count; worker online) and local projects. Single-user header with `/me`.
+- **Fork jobs (phase 3).** Forking a remote run queues a job instead of failing.
+  - `agentrace worker --adapter-module …`, on the agent's machine, long-polls `GET /v1/jobs/next` (which doubles as its heartbeat).
+  - It restores the checkpoint from `GET /v1/blobs/{sha256}` (only the key's own project's contents) and resumes the agent through its adapter, under the run id the dashboard is waiting for.
+  - It reports back with `POST /v1/jobs/{id}/finish`.
+  - The fork panel shows whether the worker is online, follows the job, and opens the branch when it starts.
+- **Verified:** 165 tests, including a worker end-to-end test (remote demo run, fork from the dashboard API, worker resumes it, the branch passes). I also clicked through in headless Chrome against a scratch server: create agent → copy key → demo agent connects → page switches to the workspace live → worker started → fork from `deduplicate` → branch passes. That click-through found and fixed a bug: the one-time key was lost when React ran the mount effect twice.
+- **Open:**
+  - leases and timeouts for workers that die mid-fork;
+  - "+ New run" for remote agents;
+  - accounts.
+
+## Evaluation (H1, H2 pilot) and the gaps after it (branch `productionize`)
+
+- **Demo coding agent** (`~/coding-agent-demo`, Qwen3.6-35B-A3B over OpenRouter, traced with the SDK). Tasks with hidden acceptance tests; fault injection (`corrupt_write`, `stale_read`, and the side effects `corrupt_on_tests` and `revert`); 8-ticket sessions handed out one ticket at a time; a collector that labels root causes outside the trace and keeps side-effect cases only if the run passes with the file restored.
+- **Debugger conditions.** `raw` (a conventional trace in the prompt), `raw_diffs` (plus each step's file diffs, as a git commit per step would give) and `graph` (AgenTrace's tools). OpenRouter shim with retries for 429s and in-flight credit 402s, and prompt caching from the second turn.
+- **H1 results** (`evaluation/results/h1-final/report.md`). 38 failed runs, Claude Opus 5.5, one diagnosis per run and condition: AgenTrace 38/38, raw + diffs 35/38 (p = 0.25 vs AgenTrace), raw 9/38. On the 28 long runs AgenTrace and raw + diffs were both 28/28, and AgenTrace cost 2.6x less ($0.14 vs $0.37). A blind judge (Sonnet 5.5) scored mechanisms; exact McNemar tests and Wilson intervals throughout.
+- **H2 pilot** (`evaluation/results/h2-pilot/report.md`). Informed restart vs AgenTrace fork, same instruction from AgenTrace's diagnosis, 10 failed runs x 2 trials (`python -m coding_agent.recover`, forks through the dashboard API and the agent's worker).
+- **Filled gaps.**
+  - Diagnose from the dashboard (`core/diagnoses.py`, `POST/GET /runs/{id}/diagnosis`): read-only, kept on disk, with the checkpoint before the root cause and a fork prefilled with the diagnosis.
+  - Fork vs original (`core/compare.py`, `GET /runs/{id}/compare`): outcomes, files that ended differently, steps on both sides.
+  - Credential redaction in the SDK (`sdk/redact.py`), on by default.
+  - Deleting runs with their forks and reclaiming snapshots (`core/retention.py`, `DELETE /runs/{id}`, `agentrace delete-run`, `agentrace gc`).
+- **Open:** selective recovery (MVP 4); automatic diagnosis testing by fork (MVP 3 is manual: prefilled fork plus comparison); accounts and hosting; rate limiting; integrations beyond the Python SDK.
+
+## Against the strongest existing approach (branch `productionize`)
+
+- `span_diffs` evaluation condition: the run as OpenInference spans with per-step file diffs as
+  span events, behind a reproduction of Arize Alyx's published trace tools (`get_trace_preview`,
+  `grep_json`, `jq`, `get_span`; 100-character preview strings, 10,000-character output cap).
+- Pre-registered protocol (`evaluation/protocol-sota.md`), budget stopping rule for repeat trials
+  (`run_diagnosis.py --min-credit`), per-tool call counts for every condition, and
+  `evaluation/analyze_sota.py` (paired McNemar, bootstrap ratios, token decomposition, trace length).
+- Result: accuracy tie with the strongest baseline; AgenTrace 0.52x its cost on long runs, 1.4x its
+  time; no cost advantage on short runs. `evaluation/results/h1-sota/report.md`.

@@ -1,5 +1,5 @@
-import Dashboard from "@/components/Dashboard";
+import AgentsHome from "@/components/AgentsHome";
 
 export default function Page() {
-  return <Dashboard />;
+  return <AgentsHome />;
 }

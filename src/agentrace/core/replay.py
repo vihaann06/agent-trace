@@ -20,6 +20,12 @@ external side effects (APIs, databases, processes) are not.
 
 from __future__ import annotations
 
+import importlib
+import os
+import sys
+
+from typing import Literal
+
 from pydantic import BaseModel
 
 from agentrace.core.checkpoints import restore_checkpoint_workspace
@@ -30,6 +36,19 @@ from agentrace.sdk.tracer import AgenTrace
 from agentrace.storage.home import Store
 
 _ADAPTERS: dict[str, AdapterFactory] = {}
+
+
+def load_adapter_modules(spec: str | None = None) -> list[str]:
+    """Import the modules named in AGENTRACE_ADAPTER_MODULES (comma-separated) so that the agent
+    adapters they register with ``register_adapter`` can resume forks in this server. Modules are
+    resolved from the current working directory too (as with ``python -m``)."""
+    spec = os.environ.get("AGENTRACE_ADAPTER_MODULES", "") if spec is None else spec
+    names = [m.strip() for m in spec.split(",") if m.strip()]
+    if names and os.getcwd() not in sys.path:
+        sys.path.insert(0, os.getcwd())
+    for name in names:
+        importlib.import_module(name)
+    return names
 
 
 def register_adapter(name: str, factory: AdapterFactory) -> None:
@@ -57,6 +76,10 @@ class ForkResult(BaseModel):
     instruction: str | None
     status: RunStatus
     error: str | None = None
+    # "worker": a remote run; the fork was queued as job_id for the agent's own worker, and
+    # run_id will exist once the worker starts it.
+    mode: Literal["local", "worker"] = "local"
+    job_id: str | None = None
 
 
 def check_forkable(store: Store, checkpoint_id: str, adapter_name: str | None = None):
@@ -71,7 +94,8 @@ def check_forkable(store: Store, checkpoint_id: str, adapter_name: str | None = 
         # The agent's code and tools live on the machine that sent the run; this server
         # must never execute a remote run's adapter (or trust its saved state) itself.
         raise InvalidRequestError(
-            f"run {parent.run_id} was sent by a remote agent; forking remote runs is not supported yet"
+            f"run {parent.run_id} was sent by a remote agent; it is forked by the agent's worker "
+            "(agentrace.core.fork_jobs), not here"
         )
     name = adapter_name or parent.adapter_name
     if not name:

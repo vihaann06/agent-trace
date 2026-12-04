@@ -12,28 +12,36 @@ Request bodies are size-limited while they are read, before any parsing.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, FastAPI, Request
+from fastapi import APIRouter, Depends, FastAPI, Query, Request
 from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import Response
 from pydantic import ValidationError
 
 from agentrace import __version__
-from agentrace.core.errors import AuthenticationError, InvalidRequestError, PayloadTooLargeError
+from agentrace.core import fork_jobs
+from agentrace.core.errors import AuthenticationError, ForbiddenError, InvalidRequestError, PayloadTooLargeError
 from agentrace.core.keys import authenticate
 from agentrace.ingest import service
 from agentrace.ingest.protocol import (
+    HASH_RE,
+    MAX_JOB_WAIT_S,
+    WORKER_HEADER,
     BlobCheckRequest,
     BlobCheckResult,
     BlobStored,
     IngestBatch,
     IngestResult,
+    JobFinish,
     WhoAmI,
 )
-from agentrace.models import ApiKey, RunControl
+from agentrace.models import ApiKey, ForkJob, ForkJobStatus, RunControl
 from agentrace.server.errors import install_error_handlers
 from agentrace.storage.home import Store
 
@@ -119,6 +127,43 @@ async def put_blob(request: Request, content_hash: str, key: ApiKey = Depends(re
 @router.get("/runs/{run_id}/controls")
 def run_controls(request: Request, run_id: str, key: ApiKey = Depends(require_key)) -> list[RunControl]:
     return service.pending_controls(_store(request), key, run_id)
+
+
+@router.get("/blobs/{content_hash}")
+def get_blob(request: Request, content_hash: str, key: ApiKey = Depends(require_key)) -> Response:
+    """File contents, for a worker restoring a checkpoint. Only contents that a run of the key's own
+    project recorded: knowing a hash is not enough to read someone else's file."""
+    store = _store(request)
+    if not HASH_RE.match(content_hash):
+        raise InvalidRequestError(f"not a sha256 hex digest: {content_hash!r}")
+    if not store.db.blob_visible_to_project(content_hash, key.project_id) or not store.blobs.exists(content_hash):
+        raise ForbiddenError("no file with these contents in this project")
+    return Response(content=store.blobs.get(content_hash), media_type="application/octet-stream")
+
+
+@router.get("/jobs/next", response_model=None)
+async def next_job(request: Request, wait: float = Query(25, ge=0, le=MAX_JOB_WAIT_S),
+                   key: ApiKey = Depends(require_key)) -> fork_jobs.ForkAssignment | Response:
+    """Long-poll for a fork job of the key's project; 204 if none arrives within ``wait`` seconds."""
+    store, worker = _store(request), request.headers.get(WORKER_HEADER, "worker")
+    deadline = time.monotonic() + wait
+    while True:
+        assignment = await run_in_threadpool(fork_jobs.claim_next, store, key, worker)
+        if assignment is not None:
+            return assignment
+        if time.monotonic() >= deadline or await request.is_disconnected():
+            return Response(status_code=204)
+        await asyncio.sleep(0.5)
+
+
+@router.post("/jobs/{job_id}/finish")
+async def finish_job(request: Request, job_id: str, key: ApiKey = Depends(require_key)) -> ForkJob:
+    body = _parse(JobFinish, await _read_body(request, 64 * 1024))
+    try:
+        status = ForkJobStatus(body.status)
+    except ValueError:
+        raise InvalidRequestError(f"unknown status {body.status!r}") from None
+    return await run_in_threadpool(fork_jobs.finish, _store(request), key, job_id, status, body.error)
 
 
 def create_ingest_app(

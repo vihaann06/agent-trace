@@ -82,6 +82,7 @@ from agentrace.models import (
     utcnow,
 )
 from agentrace.sdk.adapters import AgentAdapter
+from agentrace.sdk.redact import Redactor, make_redactor
 from agentrace.sdk.serialize import to_jsonable
 from agentrace.sdk.sinks import BlobRef, LocalSink, TraceSink, default_sink
 from agentrace.storage.home import Store
@@ -167,16 +168,23 @@ class AgenTrace:
         sink: TraceSink | None = None,
         ignore: tuple[str, ...] | list[str] = (),
         checkpoints: bool = True,
+        redact: bool | Redactor = True,
     ):
         """Records go to ``sink`` if given, else to the local ``store``, else to the
-        default sink for ``home`` (see ``agentrace.sdk.sinks.default_sink``)."""
+        default sink for ``home`` (see ``agentrace.sdk.sinks.default_sink``). Credentials in event data,
+        the task and checkpoint state are redacted unless ``redact=False`` (``agentrace.sdk.redact``)."""
         if sink is not None and (store is not None or home is not None):
             raise ValueError("pass either sink, or store/home, not both")
         self.project = project
         self.ws = Workspace(workspace, ignore)
         self.sink: TraceSink = sink or (LocalSink(store) if store is not None else default_sink(home))
         self.checkpoints_enabled = checkpoints
+        self._redactor = make_redactor(redact)
         self._reset()
+
+    def _r(self, value: Any, fields: bool = True) -> Any:
+        """``value`` with credentials redacted (see agentrace.sdk.redact)."""
+        return self._redactor.value(value, fields=fields) if self._redactor is not None else value
 
     # ------------------------------------------------------------------ state
 
@@ -239,11 +247,11 @@ class AgenTrace:
         run = Run(
             run_id=run_id or new_id("run"),
             project_id=self.project,
-            task=task,
+            task=self._r(task),
             started_at=utcnow(),
             parent_run_id=parent_run_id,
             forked_from_checkpoint_id=forked_from_checkpoint_id,
-            instruction=instruction,
+            instruction=self._r(instruction),
             workspace_path=str(self.workspace),
             adapter_name=adapter_name,
         )
@@ -298,7 +306,7 @@ class AgenTrace:
                 end,
                 outputs={"run_status": "failed" if error else "stopped" if stopped else "completed"},
                 status=EventStatus.FAILED if error else EventStatus.SUCCEEDED,
-                error=_format_exc(error) if error else None,
+                error=self._r(_format_exc(error)) if error else None,
             )
             run.status = (
                 RunStatus.FAILED if error else RunStatus.STOPPED if stopped else RunStatus.COMPLETED
@@ -481,7 +489,7 @@ class AgenTrace:
             sequence_number=self._seq,
             event_type=event_type,
             name=name,
-            inputs=to_jsonable(inputs),
+            inputs=self._r(to_jsonable(inputs)),
             status=EventStatus.RUNNING,
             started_at=utcnow(),
         )
@@ -548,9 +556,9 @@ class AgenTrace:
             self._resolve_reads(frame)
         finally:
             if outputs is not _UNSET:
-                event.outputs = to_jsonable(outputs)
+                event.outputs = self._r(to_jsonable(outputs))
             event.status = status
-            event.error = error
+            event.error = self._r(error)
             event.completed_at = utcnow()
             self.sink.write_event(event)
             self._events.pop()
@@ -603,7 +611,7 @@ class AgenTrace:
         if self._adapter is not None:
             raw = self._adapter.save_state()
             try:
-                state = json.loads(json.dumps(raw))
+                state = self._r(json.loads(json.dumps(raw)), fields=False)  # patterns only: keep its shape
             except (TypeError, ValueError) as exc:
                 raise TypeError("AgentAdapter.save_state() must return JSON-serializable data") from exc
         entries: dict[str, ManifestEntry] = {}
@@ -752,7 +760,7 @@ class AgenTrace:
             self._finish_event(
                 end,
                 status=EventStatus.FAILED if error else EventStatus.SUCCEEDED,
-                error=_format_exc(error) if error else None,
+                error=self._r(_format_exc(error)) if error else None,
             )
             if enclosing is not None:
                 self._edge(end.event.event_id, enclosing.event.event_id, EdgeType.RETURNED, Evidence.EXPLICIT)

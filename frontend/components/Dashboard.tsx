@@ -21,6 +21,7 @@ import ResizeHandle, { usePanelWidth } from "./ResizeHandle";
 import RunsPanel from "./RunsPanel";
 import SlicePanel from "./SlicePanel";
 import Timeline from "./Timeline";
+import type { Crumb } from "./shell";
 import TopBar from "./TopBar";
 
 const RUNS_POLL_MS = 2000; // the runs panel picks up runs started anywhere (SDK in another process)
@@ -113,7 +114,24 @@ function GraphHint({
   );
 }
 
-export default function Dashboard() {
+export default function Dashboard({
+  projectId,
+  crumbs,
+  actions,
+  canLaunch = true,
+  markRemote = true,
+  emptyState,
+}: {
+  /** only this project's runs (an agent's workspace, or one local project) */
+  projectId?: string;
+  crumbs?: Crumb[];
+  actions?: React.ReactNode;
+  /** show "+ New run" (agents started from the dashboard); off in a remote agent's workspace */
+  canLaunch?: boolean;
+  /** badge remote runs (off in an agent's workspace, where every run is remote) */
+  markRemote?: boolean;
+  emptyState?: React.ReactNode;
+} = {}) {
   const [items, setItems] = useState<RunListItem[]>([]);
   const [itemsLoaded, setItemsLoaded] = useState(false);
   const [launchers, setLaunchers] = useState<LauncherInfo[]>([]);
@@ -129,7 +147,12 @@ export default function Dashboard() {
   const [sliceLoading, setSliceLoading] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [overviewOpen, setOverviewOpen] = useState(false);
+  // a diagnosis's recovery suggestion: the fork form at that checkpoint opens with this instruction
+  const [forkSuggestion, setForkSuggestion] = useState<{ checkpointId: string; instruction: string } | null>(null);
   const loadSeq = useRef(0);
+  // the ?run=&node= this page was opened with, read once: the URL is rewritten as you navigate, and
+  // React's development mode mounts twice, so reading it again later would find it already replaced
+  const openedWith = useRef(readUrl());
   const runsPanel = usePanelWidth("agentrace.width.runs", 240, 180, 480);
   const timelinePanel = usePanelWidth("agentrace.width.timeline", 260, 200, 560);
   const inspectorPanel = usePanelWidth("agentrace.width.inspector", 400, 320, 760);
@@ -139,11 +162,11 @@ export default function Dashboard() {
   const aspect = useGraphAspect(leftWidth, layoutWidths?.timeline ?? timelinePanel.width);
 
   const loadItems = useCallback(async () => {
-    const list = await api.runsOverview();
+    const list = await api.runsOverview(projectId);
     setItems(list);
     setItemsLoaded(true);
     return list;
-  }, []);
+  }, [projectId]);
 
   const loadRun = useCallback(async (id: string) => {
     const seq = ++loadSeq.current;
@@ -162,8 +185,8 @@ export default function Dashboard() {
 
   // Initial load: ?run=&node= if present, else a live run, else the newest run.
   useEffect(() => {
-    const url = readUrl();
-    api.launchers().then(setLaunchers).catch(() => {});
+    const url = openedWith.current;
+    if (canLaunch) api.launchers().then(setLaunchers).catch(() => {});
     loadItems()
       .then((list) => {
         const byNewest = [...list].sort((a, b) => b.run.started_at.localeCompare(a.run.started_at));
@@ -317,9 +340,11 @@ export default function Dashboard() {
       await loadItems();
       selectRun(result.run_id);
       setNotice(
-        result.status === "running"
-          ? `Forked from ${result.checkpoint_id}: the new branch is running live. The original run is unchanged.`
-          : `Forked from ${result.checkpoint_id}: branch ${result.status}. The original run is unchanged.`,
+        result.mode === "worker"
+          ? `Forked from ${result.checkpoint_id} on your agent's machine: the new branch is running live. The original run is unchanged.`
+          : result.status === "running"
+            ? `Forked from ${result.checkpoint_id}: the new branch is running live. The original run is unchanged.`
+            : `Forked from ${result.checkpoint_id}: branch ${result.status}. The original run is unchanged.`,
       );
     },
     [loadItems, selectRun],
@@ -363,9 +388,12 @@ export default function Dashboard() {
   );
 
   return (
-    <div className="flex h-screen flex-col">
+    <div className="flex h-full flex-col">
       <TopBar
         summary={current?.summary ?? null}
+        crumbs={crumbs}
+        actions={actions}
+        markRemote={markRemote}
         onSelectRun={selectRun}
         onShowRunInfo={toggleRunInfo}
         onOpenNode={setSelected}
@@ -396,6 +424,8 @@ export default function Dashboard() {
             items={items}
             selectedRunId={runId}
             launchers={launchers}
+            canLaunch={canLaunch}
+            markRemote={markRemote}
             launching={launching}
             collapsed={runsCollapsed}
             onSelect={selectRun}
@@ -421,8 +451,12 @@ export default function Dashboard() {
           )}
           {!runId && itemsLoaded && !error && (
             <div className="flex h-full items-center justify-center px-6 text-center text-zinc-500">
-              No runs recorded yet. Start one with <b className="mx-1">+ New run</b> on the left, or run an agent
-              instrumented with the SDK.
+              {emptyState ?? (
+                <>
+                  No runs recorded yet. Start one with <b className="mx-1">+ New run</b> on the left, or run an agent
+                  instrumented with the SDK.
+                </>
+              )}
             </div>
           )}
           {current && (
@@ -489,9 +523,32 @@ export default function Dashboard() {
                     loading={sliceLoading}
                   />
                 }
-                forkPanel={(checkpoint: CheckpointSummary) => (
-                  <ForkPanel key={checkpoint.checkpoint_id} checkpoint={checkpoint} onForked={onForked} />
-                )}
+                forkPanel={(checkpoint: CheckpointSummary) => {
+                  const suggested =
+                    forkSuggestion?.checkpointId === checkpoint.checkpoint_id ? forkSuggestion.instruction : undefined;
+                  return (
+                    <ForkPanel
+                      key={`${checkpoint.checkpoint_id}:${suggested ? "suggested" : ""}`}
+                      checkpoint={checkpoint}
+                      onForked={(r) => {
+                        setForkSuggestion(null);
+                        onForked(r);
+                      }}
+                      suggestedInstruction={suggested}
+                    />
+                  );
+                }}
+                onRunDeleted={() => {
+                  setSelected(null);
+                  setOverviewOpen(false);
+                  setRunId(null);
+                  setData(null);
+                  loadItems();
+                }}
+                onSuggestFork={(checkpoint, instruction) => {
+                  setForkSuggestion({ checkpointId: checkpoint.checkpoint_id, instruction });
+                  setSelected(checkpoint.boundary_event_id);
+                }}
               />
             )}
           </aside>

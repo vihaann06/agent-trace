@@ -31,17 +31,16 @@ Only you see the dashboard. There are no user accounts yet; account sign-up and 
 
    The dashboard API stays on `127.0.0.1`. Only the ingest API is reachable from your tailnet. Start the dashboard as usual (`cd frontend && npm run dev`).
 
-3. **Create a key for each agent owner.** Each key is for one project:
+3. **Create an agent in the dashboard.** On the home page, click **New agent** and give it a name. You get:
+   - its API key, shown **once**;
+   - a setup guide with install commands, the two environment variables (already filled in with your ingest URL and the key), and SDK snippets for this agent's project.
+
+   Send the key and the guide to whoever runs the agent, privately. The page waits live for the first run, then becomes the agent's **workspace**: its runs only, with the graph, slices, steering, stop and fork. **Setup & key** brings the guide back and can regenerate the key, which revokes the old one.
+
+4. **Keys from the command line** (optional). An agent is a name for one project, and these work on the same keys:
 
    ```bash
-   agentrace keys create --project alice-agent --name "Alice"
-   ```
-
-   The full key is printed **once**. Send it to Alice privately, together with the ingest URL from step 2.
-
-4. **Manage keys:**
-
-   ```bash
+   agentrace keys create --project alice-agent --name "Alice"   # printed once
    agentrace keys list              # id, project, name, created, last used
    agentrace keys revoke key_…      # rejected from the next request on
    ```
@@ -90,7 +89,8 @@ python examples/remote_agent.py --step-delay 1.5
 | A leaked database revealing keys | Only `sha256(key)` is stored. Keys are 256-bit random secrets and are compared in constant time. |
 | One key owner touching another's runs | A key can create runs only in its own project, and add only to runs that a key of the same project created. Local runs are off limits. Every record in a batch is checked before anything is stored. |
 | Malformed or oversized uploads | Request bodies are size-limited as they are read: `AGENTRACE_MAX_BATCH_BYTES` (16 MiB by default) and `AGENTRACE_MAX_BLOB_BYTES` (64 MiB). Uploaded file contents must match their SHA-256. A batch is applied in one transaction: all of it or none. |
-| A remote run's saved state being executed on your machine | Forking a remote run is refused. Your server never runs a remote agent's adapter. |
+| A remote run's saved state being executed on your machine | Your server never runs a remote agent's code. A fork of a remote run is queued as a job, and the agent's own worker runs it on the agent's machine. |
+| A worker fetching another project's files | `GET /v1/blobs/{sha256}` serves only contents that a run of the key's own project recorded. Knowing a hash is not enough. |
 
 Not covered yet:
 - There is no rate limiting. A key owner could fill your disk; revoke the key if that happens.
@@ -120,12 +120,38 @@ The wire format is defined in `src/agentrace/ingest/protocol.py`, which the serv
 | PUT | `/v1/blobs/{sha256}` | Upload file contents (verified against the hash) |
 | POST | `/v1/ingest` | An ordered batch of records, applied all-or-nothing. The response carries pending steer/stop requests and any referenced file hashes still missing. |
 | GET | `/v1/runs/{run_id}/controls` | Pending steer/stop requests (polled while the agent is idle) |
+| GET | `/v1/blobs/{sha256}` | Download file contents to restore a checkpoint (own project only) |
+| GET | `/v1/jobs/next?wait=25` | Worker long-poll for a fork job (`204` if none). Also marks the worker online. |
+| POST | `/v1/jobs/{job_id}/finish` | Worker reports a fork as completed or failed |
 
 Records can arrive more than once, because the SDK resends batches it is unsure about. Repeats are safe: immutable records are ignored, and runs and events are replaced, but never moved from finished back to `running`.
 
+## Forking remote runs: `agentrace worker`
+
+A fork resumes the agent from a checkpoint with a new instruction, so it needs the agent's own code and tools. Your server does not run them. Instead:
+
+1. In the agent's workspace, open a step marked ⚑ and click **Restore & fork from here…**. The panel shows whether the agent's worker is online. Submitting queues a **fork job**.
+2. `agentrace worker`, running next to the agent with the same two environment variables, claims the job. It restores the checkpoint's files into a fresh directory (downloaded and hash-checked) and rebuilds the agent through its registered adapter, with its saved state. It then runs the branch under the run id the dashboard is waiting for.
+3. The branch streams back like any run: live, steerable, linked to its parent and checkpoint. The dashboard opens it as soon as it starts.
+
+For the agent's owner, setup is one adapter registration and one command:
+
+```python
+from agentrace.core.replay import register_adapter
+register_adapter("alice-agent", MyAgent)          # MyAgent(trace) implements save_state/restore_state/resume
+with trace.run(task=..., adapter=agent, adapter_name="alice-agent"):
+    agent.run()
+```
+
+```bash
+agentrace worker --adapter-module my_agent        # imports my_agent, which calls register_adapter
+```
+
+A queued fork can be cancelled from the panel. If no worker is running, the panel says so and shows the command.
+
 ## Not supported yet
 
-- **Forking remote runs.** The plan is a worker process (`agentrace worker`) on the agent's machine that picks up fork jobs from the dashboard. It would restore the checkpoint locally and run the agent's own adapter there.
 - **"+ New run" for remote agents.** This would use the same worker mechanism.
-- **Accounts:** key owners cannot see their own runs. Sign-up and login (Supabase) are planned.
+- **A worker that dies mid-fork** leaves its job `running`, as a dead agent leaves its run `running`. There is no lease or timeout yet.
+- **Accounts:** the dashboard is single-user (whoever can open it is "you"). Key owners cannot see their own runs. Sign-up and login (Supabase) are planned.
 - **Hosting** the server somewhere other than your machine.

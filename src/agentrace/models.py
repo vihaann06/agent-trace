@@ -253,3 +253,44 @@ class RunSource(_Model):
     key_id: str
     first_received_at: datetime
     last_received_at: datetime
+
+
+class Agent(_Model):
+    """A user's agent: a named workspace whose runs all belong to one project (and its API key)."""
+
+    agent_id: str
+    name: str
+    project_id: str
+    description: str = ""
+    created_at: datetime
+
+
+class ForkJobStatus(str, Enum):
+    QUEUED = "queued"  # waiting for a worker on the agent's machine
+    RUNNING = "running"  # a worker claimed it and is running the branch
+    COMPLETED = "completed"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
+
+
+class ForkJob(_Model):
+    """A request to fork a remote run, executed by ``agentrace worker`` on the agent's machine.
+
+    The server never runs a remote agent's code; it queues the fork, and the worker restores
+    the checkpoint locally, resumes the agent with the instruction and streams the new branch
+    (run ``run_id``, chosen up front) back through the ingest API.
+    """
+
+    job_id: str
+    project_id: str
+    checkpoint_id: str
+    parent_run_id: str
+    run_id: str
+    adapter_name: str
+    instruction: str | None = None
+    status: ForkJobStatus = ForkJobStatus.QUEUED
+    created_at: datetime
+    claimed_at: datetime | None = None
+    finished_at: datetime | None = None
+    worker: str | None = None
+    error: str | None = None
