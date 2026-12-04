@@ -53,6 +53,7 @@ function RunRow({
         <span className={`block truncate text-[10.5px] ${selected ? "text-zinc-300" : "text-zinc-400"}`}>
           {when(r.started_at)} · {item.event_count} events
           {r.status === "stopped" && " · stopped"}
+          {item.remote && <span title={`Sent by a remote agent with the key “${item.remote.key_name}”`}> · remote</span>}
         </span>
       </span>
     </button>

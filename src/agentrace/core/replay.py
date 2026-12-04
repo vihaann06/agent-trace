@@ -67,6 +67,12 @@ def check_forkable(store: Store, checkpoint_id: str, adapter_name: str | None = 
     parent = store.db.get_run(checkpoint.run_id)
     if parent is None:  # pragma: no cover - FK guarantees this
         raise NotFoundError(f"run not found: {checkpoint.run_id}")
+    if store.db.get_run_source(parent.run_id) is not None:
+        # The agent's code and tools live on the machine that sent the run; this server
+        # must never execute a remote run's adapter (or trust its saved state) itself.
+        raise InvalidRequestError(
+            f"run {parent.run_id} was sent by a remote agent; forking remote runs is not supported yet"
+        )
     name = adapter_name or parent.adapter_name
     if not name:
         raise InvalidRequestError(

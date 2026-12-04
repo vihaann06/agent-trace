@@ -10,6 +10,7 @@ from __future__ import annotations
 import difflib
 import json
 from collections import Counter
+from datetime import datetime
 from typing import Any, Iterable, Literal
 
 from pydantic import BaseModel, Field
@@ -77,11 +78,21 @@ class RunGraph(BaseModel):
     edges: list[Edge]
 
 
+class RemoteSource(BaseModel):
+    """How a run sent by a remote agent arrived (``None`` on runs recorded locally)."""
+
+    key_id: str
+    key_name: str
+    first_received_at: datetime
+    last_received_at: datetime
+
+
 class RunListItem(BaseModel):
     run: Run
     event_count: int
     validation: Literal["passed", "failed"] | None  # failed if any validation failed
     pending_controls: int
+    remote: RemoteSource | None = None
 
 
 class EventSummary(BaseModel):
@@ -162,6 +173,7 @@ class CheckpointSummary(BaseModel):
     file_count: int
     agent_state_keys: list[str]
     resumable: bool
+    not_resumable_reason: str | None = None  # why resumable is False, for display
 
 
 class ValidationSummary(BaseModel):
@@ -183,6 +195,7 @@ class RunSummary(BaseModel):
     )
     checkpoint_count: int
     child_run_ids: list[str]
+    remote: RemoteSource | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -215,9 +228,26 @@ class TraceQueries:
     def list_runs(self, project_id: str | None = None) -> list[Run]:
         return self.db.list_runs(project_id)
 
+    def _remote_sources(self) -> dict[str, RemoteSource]:
+        names = {k.key_id: k.name for k in self.db.list_api_keys(include_revoked=True)}
+        return {
+            run_id: RemoteSource(key_id=s.key_id, key_name=names.get(s.key_id, s.key_id),
+                                 first_received_at=s.first_received_at, last_received_at=s.last_received_at)
+            for run_id, s in self.db.list_run_sources().items()
+        }
+
+    def get_remote_source(self, run_id: str) -> RemoteSource | None:
+        source = self.db.get_run_source(run_id)
+        if source is None:
+            return None
+        key = self.db.get_api_key(source.key_id)
+        return RemoteSource(key_id=source.key_id, key_name=key.name if key else source.key_id,
+                            first_received_at=source.first_received_at, last_received_at=source.last_received_at)
+
     def list_run_items(self) -> list[RunListItem]:
-        """All runs with their event count, validation outcome and queued controls."""
+        """All runs with their event count, validation outcome, queued controls and remote source."""
         stats = self.db.run_stats()
+        sources = self._remote_sources()
         items = []
         for run in self.db.list_runs():
             s = stats.get(run.run_id, {"events": 0, "validations": 0, "failed_validations": 0})
@@ -225,7 +255,8 @@ class TraceQueries:
             if s["validations"]:
                 validation = "failed" if s["failed_validations"] else "passed"
             pending = len(self.db.list_controls(run.run_id, pending_only=True)) if run.status.value == "running" else 0
-            items.append(RunListItem(run=run, event_count=s["events"], validation=validation, pending_controls=pending))
+            items.append(RunListItem(run=run, event_count=s["events"], validation=validation, pending_controls=pending,
+                                     remote=sources.get(run.run_id)))
         return items
 
     def get_event_record(self, event_id: str) -> Event:
@@ -333,7 +364,13 @@ class TraceQueries:
         av = self.get_artifact(artifact_version_id)
         if av.content_hash is None:
             return av, b""
-        return av, self.store.blobs.get(av.content_hash)
+        return av, self._blob(av.content_hash)
+
+    def _blob(self, content_hash: str) -> bytes:
+        try:
+            return self.store.blobs.get(content_hash)
+        except KeyError:  # a remote agent sent the record but not (yet) the file's contents
+            raise NotFoundError(f"file contents {content_hash[:12]}… have not been uploaded yet") from None
 
     def get_artifact_content(
         self, artifact_version_id: str, max_bytes: int = TEXT_PREVIEW_BYTES
@@ -384,11 +421,11 @@ class TraceQueries:
         for after in self.db.list_artifact_versions(produced_by_event_id=event_id):
             before = self._previous_version(after)
             before_bytes = (
-                self.store.blobs.get(before.content_hash)
+                self._blob(before.content_hash)
                 if before is not None and before.content_hash
                 else b""
             )
-            after_bytes = self.store.blobs.get(after.content_hash) if after.content_hash else b""
+            after_bytes = self._blob(after.content_hash) if after.content_hash else b""
             before_text, after_text = _decode_text(before_bytes), _decode_text(after_bytes)
             is_text = (
                 before_text is not None
@@ -505,6 +542,12 @@ class TraceQueries:
 
     def list_checkpoints(self, run_id: str) -> list[CheckpointSummary]:
         run = self.get_run(run_id)
+        if self.db.get_run_source(run_id) is not None:
+            reason = "Sent by a remote agent. Forking remote runs is not supported yet."
+        elif run.adapter_name is None:
+            reason = "Run has no registered agent adapter, so it is not resumable."
+        else:
+            reason = None
         out = []
         for c in self.db.list_checkpoints(run_id):
             ev = self.db.get_event(c.boundary_event_id)
@@ -518,7 +561,8 @@ class TraceQueries:
                     sequence_number=c.sequence_number,
                     file_count=len(c.workspace_manifest.entries),
                     agent_state_keys=sorted(c.agent_state),
-                    resumable=run.adapter_name is not None,
+                    resumable=reason is None,
+                    not_resumable_reason=reason,
                 )
             )
         return out
@@ -546,4 +590,5 @@ class TraceQueries:
             final_artifacts=[v for v in latest.values() if v.content_hash is not None],
             checkpoint_count=len(self.db.list_checkpoints(run_id)),
             child_run_ids=[r.run_id for r in self.db.list_runs() if r.parent_run_id == run_id],
+            remote=self.get_remote_source(run_id),
         )

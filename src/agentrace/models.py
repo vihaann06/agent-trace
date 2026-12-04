@@ -223,3 +223,33 @@ class Checkpoint(_Model):
     agent_state: dict[str, Any]
     workspace_manifest: WorkspaceManifest
     created_at: datetime
+
+
+# ---------------------------------------------------------------------------
+# Server-side records (remote ingest). Not part of a trace.
+# ---------------------------------------------------------------------------
+
+
+class ApiKey(_Model):
+    """An API key that lets a remote agent send runs for one project.
+
+    Only a SHA-256 hash of the full key is stored; the key itself is shown once,
+    when it is created.
+    """
+
+    key_id: str
+    project_id: str
+    name: str
+    secret_hash: str
+    created_at: datetime
+    last_used_at: datetime | None = None
+    revoked_at: datetime | None = None
+
+
+class RunSource(_Model):
+    """Which API key sent a run (runs recorded locally have no source)."""
+
+    run_id: str
+    key_id: str
+    first_received_at: datetime
+    last_received_at: datetime

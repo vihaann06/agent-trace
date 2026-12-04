@@ -27,11 +27,14 @@ There is one core and several thin interfaces. The REST routes, the dashboard (t
 | `storage/blobs.py` | Immutable, deduplicated, atomically written blobs keyed by SHA-256 |
 | `core/artifacts.py` | Workspace scan (hash every regular file), ignore rules, safe path resolution, manifest diff |
 | `sdk/tracer.py` | Event lifecycle, workspace reconciliation, read/write attribution, context edges, subagents, checkpoints |
+| `sdk/sinks/` | Where the tracer's records go: `LocalSink` (SQLite + blobs) or `HttpSink` (remote server, with a disk spool) |
+| `ingest/` | Remote ingest: the wire protocol shared with `HttpSink`, and the batch service with API-key ownership checks |
+| `core/keys.py` | API keys: generation, hashing, constant-time checks, revocation |
 | `core/graph.py` | Builds a NetworkX `MultiDiGraph` from persisted rows; BFS slicing with edge filters and bounds |
 | `core/queries.py` | Typed query API: summaries, events, search, slices, diffs, file history, artifacts, checkpoints |
 | `core/checkpoints.py` | Rebuild a manifest byte-for-byte into an empty directory; verify |
 | `core/replay.py` | Adapter registry; fork = restore workspace + restore agent state + new child run + `resume(instruction)` |
-| `server/` | REST + SSE over the above |
+| `server/` | Dashboard API (REST + SSE over the above), the separate ingest API, and `serve` (both listeners in one process) |
 | `debugger/` | Tool specs, size-capped dispatcher with cost logging, scripted and LLM debuggers |
 
 ## Data model
@@ -100,6 +103,26 @@ Controls flow the opposite way from traces: dashboard → API → `run_controls`
 - **Stop.** `POST /runs/{id}/stop` queues a `stop` control. Before every top-level model, tool or validation step, the tracer checks for one. If it finds one, it marks the stop delivered and raises `RunStopped`, a `BaseException` so that agent code catching `Exception` doesn't swallow it. `trace.run` absorbs it, records `AGENT_END` and sets the run to `stopped`.
 - **Where agents run.** Because controls go through SQLite, the same mechanism reaches an agent in another process (an SDK-instrumented script) or one the server started. `POST /launchers/{name}/runs` and background forks (`background: true`) run the agent in a thread. The request returns once the run row exists, so the dashboard can open it immediately.
 - **Discovery.** `GET /runs/overview` lists every run with its event count, validation outcome and queued controls, using one aggregate query. The runs panel polls it every 2 s.
+
+## Sinks and remote ingest
+
+The tracer never touches storage. Every record goes through one `TraceSink` (`sdk/sinks/base.py`), and queued controls come back through it too. The contract:
+
+- **Writes are idempotent.** Repeats of immutable records (artifact versions, edges, checkpoints) are ignored. Runs and events are replaced, but never moved from finished back to `running`. The database implements this with `write_*` methods (`INSERT … ON CONFLICT`).
+- **Writes keep their order.**
+- **`put_blob` captures bytes immediately.**
+- **Control reads are cheap.**
+
+`LocalSink` writes to the local store. `HttpSink` queues records in memory and sends them from a background thread:
+
+- Batches are ordered and applied all-or-nothing by the server. File contents the server lacks are uploaded first.
+- When the server is unreachable, the thread retries with backoff, and whatever is undelivered at exit goes to a disk spool.
+- Rejected batches are split in half until the bad record is isolated.
+- The steer/stop requests the agent sees are a local copy, refreshed from batch responses and idle polls.
+
+`AgenTrace(...)` picks `HttpSink` when `AGENTRACE_API_URL`/`AGENTRACE_API_KEY` are set.
+
+On the server, the **ingest API** (`server/ingest_app.py`) is a separate FastAPI app, served on its own address by `agentrace serve --ingest-host …`. It has only the `/v1` routes, all of them behind API keys. The dashboard API stays on loopback, so remote clients cannot reach its read, steer, fork or launch routes at all. `ingest/service.py` enforces ownership: a key creates runs only in its own project and adds only to runs that came from a key of that project. It records each run's source key in `run_sources`, which the dashboard shows as **remote**. `check_forkable` refuses remote runs, so the server never runs a remote agent's adapter. The security model and protocol are in [`remote-agents.md`](remote-agents.md).
 
 ## Live updates
 

@@ -111,3 +111,34 @@ Note: the body of commit 6503fa3 lost two backtick-quoted words (`deduplicate`, 
 - Earlier: The skipped test is the opt-in live Qwen test (`QWEN_LIVE=1`), which passed against a local `mlx_lm.server` (Qwen3-4B, done in 10 steps). Before the harness was added: 68 passed (models, database, blobs, workspace, tracer, queries, replay, demo, API, debugger, end-to-end).
 - `cd frontend && npm run build`: compiled successfully (static `/` route, ~110 kB first load).
 - Manual browser check (headless Chrome via puppeteer-core in a scratch directory): Run demo → inspect failed validation → upstream slice → select `deduplicate` → fork with corrective instruction → branch shows *validation passed*.
+
+## Remote agents: trace sinks, API keys, ingest API (branch `productionize`)
+
+Phase 1 and 2 of letting other people's agents send runs to this server. The tag `pre-productionize` marks `main` before this work, and `productionize-phase-1` marks the end of phase 1.
+
+- **Phase 1, trace sinks.** The tracer records only through a `TraceSink`. `LocalSink` keeps the previous behaviour. The database gained idempotent `write_*` methods and `transaction()`. Declared reads carry the size captured at read time, which removes a blob re-read.
+- **Phase 2, remote ingest.**
+  - API keys (`agentrace keys create|list|revoke`). Each key is tied to one project and stored only as a hash.
+  - The ingest wire protocol and batch service, with ownership checks and all-or-nothing batches.
+  - A separate ingest API app, served by `agentrace serve --ingest-host tailscale`. The dashboard API stays on loopback.
+  - `HttpSink`: background batching, a disk spool, retry with backoff, isolation of rejected records, and a local copy of steer/stop requests.
+  - `agentrace sync`.
+  - Remote runs are marked in the API and the dashboard, and cannot be forked.
+- **Decisions.**
+  - Only the server owner views the dashboard; accounts (Supabase) come later.
+  - Remote agents reach the server over Tailscale.
+  - The spool is kept per server URL, not per key, so a replacement key can deliver what a revoked one left behind.
+  - The end-of-run flush gives up immediately when the server is unreachable, so the agent is never held up.
+- **Independent review** found 4 real bugs, now fixed, each with a regression test:
+  - **Security:** a key could take over another run's event by reusing its id.
+  - **Ordering on close:** on close, records could be replayed before the run they belong to, and were then silently dropped.
+  - **Cross-project replay:** another project's key on the same machine replayed, and so dropped, saved runs.
+  - **Flush after a blip:** `flush` gave up after a single network blip.
+  Accepted and documented rather than fixed: cross-project ids in a key's own records (for example misleading lineage), no rate limiting, and spool file order relying on the wall clock.
+- **Tests:** 155 passed, 1 skipped (146 before the review fixes). The remote tests run the demo agent against a live localhost ingest server: full runs, steering and stop from the dashboard side, an outage followed by later delivery, key revocation, project mismatch, rejected-record isolation, and `agentrace serve` starting both listeners and stopping them with one Ctrl+C.
+- **Manual check:** a remote agent ran as a separate process with its own data directory. It was steered through the dashboard API and passed validation ($2191.19). The run was marked remote, forking was refused, and the agent's machine was left with an empty spool.
+- **Open:**
+  - forking and launching remote runs (phase 3: a worker on the agent's machine);
+  - rate limiting;
+  - accounts;
+  - hosting.

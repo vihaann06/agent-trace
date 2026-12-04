@@ -70,12 +70,86 @@ def cmd_runs(args: argparse.Namespace) -> int:
 
 
 def cmd_serve(args: argparse.Namespace) -> int:
-    import uvicorn
+    from agentrace.server.serve import Listener, ServeError, resolve_host, serve
 
-    from agentrace.server.app import create_app
-
-    uvicorn.run(create_app(args.home), host=args.host, port=args.port, log_level="info")
+    try:
+        ingest = Listener(resolve_host(args.ingest_host), args.ingest_port) if args.ingest_host else None
+        serve(Listener(args.host, args.port), ingest, home=args.home)
+    except ServeError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
     return 0
+
+
+def cmd_keys_create(args: argparse.Namespace) -> int:
+    from agentrace.core.keys import create_key
+
+    created = create_key(Store.open(args.home), args.project, args.name or "")
+    print(f"Created API key {created.key.key_id} for project {created.key.project_id!r}.\n")
+    print(f"  AGENTRACE_API_KEY={created.secret}\n")
+    print("This is the only time the full key is shown; it is stored as a hash.")
+    print("Give it to the agent's owner with your ingest URL (see `agentrace serve --ingest-host`):")
+    print("  AGENTRACE_API_URL=http://<your-tailscale-ip>:8001")
+    return 0
+
+
+def cmd_keys_list(args: argparse.Namespace) -> int:
+    from agentrace.core.keys import list_keys
+
+    keys = list_keys(Store.open(args.home), include_revoked=args.all)
+    if not keys:
+        print("no API keys" + ("" if args.all else " (use --all to include revoked keys)"))
+        return 0
+    fmt = "{:<22} {:<24} {:<20} {:<17} {:<17} {}"
+    print(fmt.format("KEY ID", "PROJECT", "NAME", "CREATED", "LAST USED", "STATUS"))
+    for k in keys:
+        when = lambda t: f"{t:%Y-%m-%d %H:%M}" if t else "never"  # noqa: E731
+        status = f"revoked {k.revoked_at:%Y-%m-%d}" if k.revoked_at else "active"
+        print(fmt.format(k.key_id, k.project_id[:24], k.name[:20], when(k.created_at), when(k.last_used_at), status))
+    return 0
+
+
+def cmd_keys_revoke(args: argparse.Namespace) -> int:
+    from agentrace.core.errors import NotFoundError
+    from agentrace.core.keys import revoke_key
+
+    try:
+        key = revoke_key(Store.open(args.home), args.key_id)
+    except NotFoundError as exc:
+        print(exc, file=sys.stderr)
+        return 1
+    print(f"revoked {key.key_id} (project {key.project_id!r}); agents using it are rejected from now on")
+    return 0
+
+
+def cmd_sync(args: argparse.Namespace) -> int:
+    """For agent owners: check the connection and send runs saved while the server was unreachable."""
+    from agentrace.sdk.sinks import HttpSink, HttpSinkError
+
+    try:
+        sink = HttpSink.from_env(args.home)
+    except HttpSinkError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    try:
+        if sink.project is None:
+            print(f"cannot reach {sink.url} right now", file=sys.stderr)
+        else:
+            print(f"connected to {sink.url} (project {sink.project!r})")
+        pending = sink.stats()
+        print(f"saved and not yet sent: {pending.spooled_files} batch file(s), "
+              f"{pending.blobs_to_upload} file content(s)")
+        delivered = sink.flush(timeout=args.timeout, give_up_offline=False)
+    finally:
+        sink.close(timeout=0)
+    stats = sink.stats()
+    if stats.dropped:
+        print(f"the server refused {stats.dropped} record(s); see the log above")
+    if delivered:
+        print("everything is delivered")
+        return 0
+    print(f"not everything was delivered; it stays saved in {sink.spool_dir}", file=sys.stderr)
+    return 1
 
 
 def cmd_diagnose(args: argparse.Namespace) -> int:
@@ -104,10 +178,32 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("runs", help="list recorded runs").set_defaults(func=cmd_runs)
 
-    serve = sub.add_parser("serve", help="start the API server (localhost only by default)")
-    serve.add_argument("--host", default="127.0.0.1")
-    serve.add_argument("--port", type=int, default=8000)
+    serve = sub.add_parser("serve", help="start the dashboard API (and optionally the ingest API)")
+    serve.add_argument("--host", default="127.0.0.1", help="dashboard API address (default: 127.0.0.1)")
+    serve.add_argument("--port", type=int, default=8000, help="dashboard API port (default: 8000)")
+    serve.add_argument("--ingest-host", default=None,
+                       help="also serve the ingest API for remote agents on this address; "
+                            "'tailscale' = this machine's Tailscale IP (off by default)")
+    serve.add_argument("--ingest-port", type=int, default=8001, help="ingest API port (default: 8001)")
     serve.set_defaults(func=cmd_serve)
+
+    keys = sub.add_parser("keys", help="manage API keys for remote agents")
+    keys_sub = keys.add_subparsers(dest="keys_command", required=True)
+    kc = keys_sub.add_parser("create", help="create a key for one project (printed once)")
+    kc.add_argument("--project", required=True, help="the project the key may send runs to")
+    kc.add_argument("--name", default=None, help="a label, e.g. who the key is for")
+    kc.set_defaults(func=cmd_keys_create)
+    kl = keys_sub.add_parser("list", help="list keys (secrets are never shown)")
+    kl.add_argument("--all", action="store_true", help="include revoked keys")
+    kl.set_defaults(func=cmd_keys_list)
+    kr = keys_sub.add_parser("revoke", help="revoke a key by id (key_…) or by the full key")
+    kr.add_argument("key_id")
+    kr.set_defaults(func=cmd_keys_revoke)
+
+    sync = sub.add_parser("sync", help="send runs saved while the remote server was unreachable "
+                                       "(uses AGENTRACE_API_URL / AGENTRACE_API_KEY)")
+    sync.add_argument("--timeout", type=float, default=120.0, help="seconds to keep trying (default: 120)")
+    sync.set_defaults(func=cmd_sync)
 
     diag = sub.add_parser("diagnose", help="diagnose a failed run with the debugging agent")
     diag.add_argument("run_id")
