@@ -3,10 +3,11 @@
   "cases": 28,
   "conditions": [
     "raw",
-    "graph"
+    "graph",
+    "raw_diffs"
   ],
   "trials": 1,
   "date": "2026-12-04",
-  "agentrace_commit": "4f6b22a",
+  "agentrace_commit": "64fcfd2",
   "provider": "openrouter"
 }

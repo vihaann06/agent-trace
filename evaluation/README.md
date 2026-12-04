@@ -51,3 +51,11 @@ when the run passes with that file restored (so the side effect is the sole caus
 These cases are built to exercise what AgenTrace records and a conventional trace does not (which
 event changed which file), so they measure that capability, not general debugging ability.
 Results: `evaluation/results/h1-long-2026-12-04/summary.md`.
+
+## Final comparison (three conditions)
+
+`raw_diffs` adds each event's workspace file diffs to the raw trace (a git commit after every
+step): the same file changes AgenTrace records, without the graph. It is the fair baseline for
+the long suite. `evaluation/analyze.py` pools both suites, runs a blind mechanism judge (Claude
+Sonnet 5.5, condition hidden), and reports Wilson intervals and exact McNemar tests:
+`evaluation/results/h1-final/report.md`.
