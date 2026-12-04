@@ -35,3 +35,19 @@ The evaluation suite is not implemented in MVP 0. This file records the plan and
 2. Record validator pass rate, re-executed events and tool calls, and tokens.
 
 Cases: 30 failed executions (10 tuning, 20 held out), mostly from the MVP 1 coding-agent integration.
+
+## Long-horizon suite (silent side effects)
+
+`~/coding-agent-demo/eval/cases-long.jsonl`: 28 failed runs of the demo coding agent (Qwen3.6-35B-A3B)
+on two 8-ticket sessions (`warehouse`, `billing`; 41-63 agent steps, 85-129 events per run). In each
+run one tool call silently changed a file it was not about: a `run_tests` that rewrote
+`warehouse/config.py`, or an `edit_file` of one module that restored `billing/money.py` to its
+original content. The tool's result says nothing; only the workspace changed. A case is kept only
+when the run passes with that file restored (so the side effect is the sole cause).
+
+    python evaluation/run_diagnosis.py --cases ~/coding-agent-demo/eval/cases-long.jsonl \
+        --out evaluation/results/h1-long-2026-12-04 --workers 2
+
+These cases are built to exercise what AgenTrace records and a conventional trace does not (which
+event changed which file), so they measure that capability, not general debugging ability.
+Results: `evaluation/results/h1-long-2026-12-04/summary.md`.
