@@ -59,3 +59,23 @@ step): the same file changes AgenTrace records, without the graph. It is the fai
 the long suite. `evaluation/analyze.py` pools both suites, runs a blind mechanism judge (Claude
 Sonnet 5.5, condition hidden), and reports Wilson intervals and exact McNemar tests:
 `evaluation/results/h1-final/report.md`.
+
+## Against the strongest existing approach (four conditions)
+
+`evaluation/protocol-sota.md` fixes the question, conditions, hypotheses, tests and stopping rule
+before the runs. The new condition, `span_diffs` (`src/agentrace/debugger/span_tools.py`), gives the
+debugger the run as OpenInference spans with a `workspace.file_changed` span event per changed file,
+through Alyx/Phoenix-style tools (`get_trace_preview`, `grep_json`, `jq`, `get_span`). The four
+conditions form an ablation ladder: raw → + file diffs → + query tools → + AgenTrace's graph.
+
+    pip install -e '.[eval]'
+    python evaluation/run_diagnosis.py --cases ~/coding-agent-demo/eval/cases-long.jsonl \
+        --conditions span_diffs --workers 3 --out evaluation/results/h1-sota/long-t1
+    python evaluation/run_diagnosis.py --cases evaluation/results/h1-sota/repeat-order.jsonl \
+        --conditions graph,span_diffs --min-credit 0.75 --out evaluation/results/h1-sota/long-t2
+    python evaluation/analyze_sota.py      # -> evaluation/results/h1-sota/report.md
+
+Result: accuracy tie (long runs 28/28 each; all 38: 38/38 vs 37/38, p = 1); AgenTrace 0.52x the
+cost on long runs (95% CI 0.48-0.57) because its targeted queries read about 11k input tokens per
+turn against about 32k for span tools' whole-trace preview, but 1.4x the wall time; no cost
+advantage on short runs (boundary condition).

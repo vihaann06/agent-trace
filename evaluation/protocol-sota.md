@@ -94,4 +94,9 @@ protocol. The runs themselves are in the AgenTrace store the cases point to.
 
 ## Deviations
 
-(none yet)
+- Stage 1 cost more than estimated ($8.54 for 38 diagnoses, against about $7.50), so stage 2 stopped
+  under the stopping rule after the first 2 cases of the pre-drawn order (4 diagnoses).
+- After the first report, two labelling bugs in `analyze_sota.py` were fixed (the trace-length
+  table counted short-suite cases in its "Cases" column; the short-suite section listed tool counts
+  from long-suite repeats). No diagnosis, score or statistic changed.
+- The "Reading the results" and "Limits" sections of the report were written after the runs.

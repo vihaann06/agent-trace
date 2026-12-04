@@ -172,3 +172,14 @@ Phase 1 and 2 of letting other people's agents send runs to this server. The tag
   - Credential redaction in the SDK (`sdk/redact.py`), on by default.
   - Deleting runs with their forks and reclaiming snapshots (`core/retention.py`, `DELETE /runs/{id}`, `agentrace delete-run`, `agentrace gc`).
 - **Open:** selective recovery (MVP 4); automatic diagnosis testing by fork (MVP 3 is manual: prefilled fork plus comparison); accounts and hosting; rate limiting; integrations beyond the Python SDK.
+
+## Against the strongest existing approach (branch `productionize`)
+
+- `span_diffs` evaluation condition: the run as OpenInference spans with per-step file diffs as
+  span events, behind a reproduction of Arize Alyx's published trace tools (`get_trace_preview`,
+  `grep_json`, `jq`, `get_span`; 100-character preview strings, 10,000-character output cap).
+- Pre-registered protocol (`evaluation/protocol-sota.md`), budget stopping rule for repeat trials
+  (`run_diagnosis.py --min-credit`), per-tool call counts for every condition, and
+  `evaluation/analyze_sota.py` (paired McNemar, bootstrap ratios, token decomposition, trace length).
+- Result: accuracy tie with the strongest baseline; AgenTrace 0.52x its cost on long runs, 1.4x its
+  time; no cost advantage on short runs. `evaluation/results/h1-sota/report.md`.

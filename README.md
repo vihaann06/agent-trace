@@ -11,10 +11,14 @@ The research question is whether explicit artifact-level dependencies reduce the
 ## Results so far
 
 On 38 failed runs of a real coding agent (Qwen3.6-35B-A3B), Claude Opus 5.5 found the exact
-root-cause step in **38/38** with AgenTrace, **35/38** from a trace with per-step file diffs, and
-**9/38** from a conventional trace. On long runs (41-63 steps) AgenTrace was as accurate as the
-diff baseline at **2.6x lower cost**. See [`evaluation/results/h1-final/report.md`](evaluation/results/h1-final/report.md)
-and [`evaluation/README.md`](evaluation/README.md) (including the H2 recovery pilot).
+root-cause step in **38/38** with AgenTrace, **37/38** with the strongest existing approach
+(OpenTelemetry spans plus per-step file diffs behind Alyx/Phoenix-style query tools), **35/38**
+from a trace with per-step file diffs pasted in, and **9/38** from a conventional trace. Accuracy
+against the strongest baseline is a tie (p = 1). On long runs (41-63 steps) AgenTrace costs
+**0.52x** as much as it (95% CI 0.48-0.57), at 1.4x the wall time; on short runs it has no cost
+advantage. See [`evaluation/results/h1-sota/report.md`](evaluation/results/h1-sota/report.md),
+its pre-registered [protocol](evaluation/protocol-sota.md), and [`evaluation/README.md`](evaluation/README.md)
+(including the H2 recovery pilot).
 
 ## Status: MVP 0
 
@@ -35,7 +39,7 @@ and [`evaluation/README.md`](evaluation/README.md) (including the H2 recovery pi
 | Fork vs original: outcomes, files that ended differently, steps on each side | `core/compare.py` |
 | Credential redaction before trace data leaves the agent (on by default) | `sdk/redact.py` |
 | Deleting runs (with their forks) and reclaiming unused snapshots: `agentrace delete-run`, `agentrace gc` | `core/retention.py` |
-| Evaluation: raw / raw + diffs / graph debugging conditions, H1 suites, H2 recovery pilot | `debugger/raw_trace.py`, `evaluation/` |
+| Evaluation: raw / raw + diffs / span tools + diffs (strongest existing approach) / AgenTrace debugging conditions, H1 suites, H2 recovery pilot | `debugger/raw_trace.py`, `debugger/span_tools.py`, `evaluation/` |
 
 ## Setup
 
