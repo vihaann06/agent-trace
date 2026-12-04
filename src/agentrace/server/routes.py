@@ -8,7 +8,7 @@ from fastapi import APIRouter, Query, Request
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel
 
-from agentrace.core import controls, diagnoses, fork_jobs
+from agentrace.core import controls, diagnoses, fork_jobs, retention
 from agentrace.core.compare import RunComparison, compare_fork
 from agentrace.core.launchers import LauncherInfo, get_launcher, list_launchers
 from agentrace.core.queries import (
@@ -87,6 +87,12 @@ def get_run(request: Request, run_id: str) -> Run:
 @router.get("/runs/{run_id}/summary")
 def get_run_summary(request: Request, run_id: str) -> RunSummary:
     return _q(request).get_run_summary(run_id)
+
+
+@router.delete("/runs/{run_id}")
+def delete_run(request: Request, run_id: str, cascade: bool = False) -> retention.Deleted:
+    """Delete a run (and, with cascade=true, its forks). Snapshots are reclaimed by `agentrace gc`."""
+    return retention.delete_run(_store(request), run_id, cascade=cascade)
 
 
 @router.get("/runs/{run_id}/compare")

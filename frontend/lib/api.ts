@@ -102,6 +102,8 @@ export const api = {
     }),
   diagnosis: (runId: string) => request<DiagnosisJob | null>(`/runs/${enc(runId)}/diagnosis`),
   startDiagnosis: (runId: string) => request<DiagnosisJob>(`/runs/${enc(runId)}/diagnosis`, { method: "POST" }),
+  deleteRun: (runId: string, cascade = false) =>
+    request<{ run_ids: string[] }>(`/runs/${enc(runId)}${cascade ? "?cascade=true" : ""}`, { method: "DELETE" }),
   compare: (runId: string) => request<RunComparison>(`/runs/${enc(runId)}/compare`),
   startDemo: () => request<{ run_id: string }>("/demo/runs", { method: "POST" }),
   streamUrl: (runId: string) => `${API_BASE}/runs/${enc(runId)}/stream`,

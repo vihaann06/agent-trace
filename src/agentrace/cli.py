@@ -171,6 +171,27 @@ def cmd_raw_trace(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_delete_run(args: argparse.Namespace) -> int:
+    from agentrace.core.errors import AgenTraceError
+    from agentrace.core.retention import delete_run
+
+    try:
+        deleted = delete_run(Store.open(args.home), args.run_id, cascade=args.cascade)
+    except AgenTraceError as exc:
+        print(f"error: {exc}")
+        return 1
+    print(f"deleted {len(deleted.run_ids)} run(s): {', '.join(deleted.run_ids)} (run `agentrace gc` to free space)")
+    return 0
+
+
+def cmd_gc(args: argparse.Namespace) -> int:
+    from agentrace.core.retention import gc_blobs
+
+    r = gc_blobs(Store.open(args.home), min_age_s=args.min_age_hours * 3600)
+    print(f"removed {r.blobs} unused file snapshot(s), {r.bytes / 1e6:.1f} MB")
+    return 0
+
+
 def cmd_diagnose(args: argparse.Namespace) -> int:
     from agentrace.debugger.agent import main as diagnose_main
 
@@ -230,6 +251,15 @@ def build_parser() -> argparse.ArgumentParser:
                         help="module that registers your agent's adapter (repeatable; default: "
                              "$AGENTRACE_ADAPTER_MODULES)")
     worker.set_defaults(func=cmd_worker)
+
+    rm = sub.add_parser("delete-run", help="delete a run and everything recorded for it")
+    rm.add_argument("run_id")
+    rm.add_argument("--cascade", action="store_true", help="also delete its forks (required if it has any)")
+    rm.set_defaults(func=cmd_delete_run)
+
+    gc = sub.add_parser("gc", help="remove file snapshots no remaining run uses")
+    gc.add_argument("--min-age-hours", type=float, default=1.0, help="keep snapshots younger than this (default 1)")
+    gc.set_defaults(func=cmd_gc)
 
     raw = sub.add_parser("raw-trace", help="print a run's raw trace (events with inputs/outputs, no graph): "
                                            "what the debugger sees in the raw evaluation condition")

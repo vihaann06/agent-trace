@@ -12,7 +12,7 @@ import type {
   RunSummary,
   TraceEvent,
 } from "@/lib/types";
-import { CompareSection, DiagnosisSection, type SuggestFork } from "./RunInsights";
+import { CompareSection, DeleteRun, DiagnosisSection, type SuggestFork } from "./RunInsights";
 import { Json, Mono, Section, StatusBadge, TypePill, durationMs, formatBytes, preview, shortId } from "./ui";
 
 type Navigate = (nodeId: string, runId?: string) => void;
@@ -411,6 +411,7 @@ function RunOverview({
   onNavigate,
   onBack,
   onSuggestFork,
+  onRunDeleted,
 }: {
   summary: RunSummary;
   checkpoints: CheckpointSummary[];
@@ -418,6 +419,7 @@ function RunOverview({
   onNavigate: Navigate;
   onBack: () => void;
   onSuggestFork?: SuggestFork;
+  onRunDeleted?: () => void;
 }) {
   const run = summary.run;
   const failed = run.status === "failed" || summary.validations.some((v) => v.status === "failed");
@@ -513,6 +515,9 @@ function RunOverview({
             </Row>
           )}
         </div>
+        {onRunDeleted && run.status !== "running" && (
+          <DeleteRun runId={run.run_id} forks={summary.child_run_ids.length} onDeleted={onRunDeleted} />
+        )}
       </Section>
     </>
   );
@@ -530,6 +535,7 @@ export default function Inspector({
   sliceControls,
   forkPanel,
   onSuggestFork,
+  onRunDeleted,
 }: {
   runId: string;
   summary: RunSummary | null;
@@ -542,6 +548,7 @@ export default function Inspector({
   sliceControls?: React.ReactNode;
   forkPanel?: (checkpoint: CheckpointSummary) => React.ReactNode;
   onSuggestFork?: SuggestFork;
+  onRunDeleted?: () => void;
 }) {
   const [eventDetail, setEventDetail] = useState<EventDetail | null>(null);
   const [artifact, setArtifact] = useState<ArtifactVersion | null>(null);
@@ -591,6 +598,7 @@ export default function Inspector({
           onNavigate={onNavigate}
           onBack={onBack}
           onSuggestFork={onSuggestFork}
+          onRunDeleted={onRunDeleted}
         />
       )}
       {nodeId && eventDetail && eventDetail.event.event_id === nodeId && (

@@ -267,3 +267,36 @@ export function CompareSection({ runId, onNavigate }: { runId: string; onNavigat
     </Section>
   );
 }
+
+export function DeleteRun({ runId, forks, onDeleted }: { runId: string; forks: number; onDeleted: () => void }) {
+  const [confirming, setConfirming] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const remove = async () => {
+    try {
+      await api.deleteRun(runId, forks > 0);
+      onDeleted();
+    } catch (e) {
+      setError(String((e as Error).message ?? e));
+    }
+  };
+  return (
+    <div className="mt-2 text-[11.5px]">
+      {!confirming ? (
+        <button className="text-red-700 underline" onClick={() => setConfirming(true)}>
+          Delete this run{forks > 0 ? ` and its ${forks} fork${forks > 1 ? "s" : ""}` : ""}…
+        </button>
+      ) : (
+        <span className="flex items-center gap-2">
+          <span>Delete permanently? Its events, files and checkpoints go too.</span>
+          <button className="rounded border border-red-300 bg-red-50 px-1.5 text-red-800" onClick={remove}>
+            Delete
+          </button>
+          <button className="underline" onClick={() => setConfirming(false)}>
+            Keep
+          </button>
+        </span>
+      )}
+      {error && <div className="mt-1 text-red-700">{error}</div>}
+    </div>
+  );
+}

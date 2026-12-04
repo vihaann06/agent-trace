@@ -306,6 +306,37 @@ class Database:
         rows = self._query("SELECT * FROM runs WHERE run_id = ?", (run_id,))
         return self._from_row(Run, rows[0] if rows else None)
 
+    def child_run_ids(self, run_id: str) -> list[str]:
+        with self._lock:
+            rows = self._conn.execute("SELECT run_id FROM runs WHERE parent_run_id = ? ORDER BY started_at",
+                                      (run_id,)).fetchall()
+        return [r["run_id"] for r in rows]
+
+    def delete_runs(self, run_ids: list[str]) -> None:
+        """Delete runs and everything recorded for them, in one transaction. The caller makes sure no
+        remaining run depends on them (forks reference their parent's checkpoints and files)."""
+        if not run_ids:
+            return
+        marks = ", ".join("?" for _ in run_ids)
+        with self.transaction():
+            for table in ("edges", "run_controls", "checkpoints", "events", "artifact_versions", "run_sources"):
+                self._conn.execute(f"DELETE FROM {table} WHERE run_id IN ({marks})", run_ids)
+            self._conn.execute(f"DELETE FROM fork_jobs WHERE run_id IN ({marks}) OR parent_run_id IN ({marks})",
+                               run_ids + run_ids)
+            self._conn.execute(f"DELETE FROM runs WHERE run_id IN ({marks})", run_ids)
+
+    def referenced_content_hashes(self) -> set[str]:
+        """Every blob hash still in use: file versions and checkpoint manifests."""
+        with self._lock:
+            hashes = {r[0] for r in self._conn.execute(
+                "SELECT DISTINCT content_hash FROM artifact_versions WHERE content_hash IS NOT NULL")}
+            manifests = [r[0] for r in self._conn.execute("SELECT workspace_manifest FROM checkpoints")]
+        for m in manifests:
+            for entry in (json.loads(m) or {}).get("entries", {}).values():
+                if entry.get("content_hash"):
+                    hashes.add(entry["content_hash"])
+        return hashes
+
     def list_runs(self, project_id: str | None = None) -> list[Run]:
         if project_id:
             return self._query_models(

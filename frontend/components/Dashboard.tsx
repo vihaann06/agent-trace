@@ -538,6 +538,13 @@ export default function Dashboard({
                     />
                   );
                 }}
+                onRunDeleted={() => {
+                  setSelected(null);
+                  setOverviewOpen(false);
+                  setRunId(null);
+                  setData(null);
+                  loadItems();
+                }}
                 onSuggestFork={(checkpoint, instruction) => {
                   setForkSuggestion({ checkpointId: checkpoint.checkpoint_id, instruction });
                   setSelected(checkpoint.boundary_event_id);
