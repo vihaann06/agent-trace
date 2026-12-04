@@ -90,12 +90,14 @@ function WorkerJob({
 export default function ForkPanel({
   checkpoint,
   onForked,
+  suggestedInstruction,
 }: {
   checkpoint: CheckpointSummary;
   onForked: (result: ForkResult) => void;
+  suggestedInstruction?: string; // from a diagnosis: the form opens prefilled
 }) {
-  const [open, setOpen] = useState(false);
-  const [instruction, setInstruction] = useState("");
+  const [open, setOpen] = useState(!!suggestedInstruction);
+  const [instruction, setInstruction] = useState(suggestedInstruction ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [job, setJob] = useState<ForkResult | null>(null);

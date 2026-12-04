@@ -147,6 +147,8 @@ export default function Dashboard({
   const [sliceLoading, setSliceLoading] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [overviewOpen, setOverviewOpen] = useState(false);
+  // a diagnosis's recovery suggestion: the fork form at that checkpoint opens with this instruction
+  const [forkSuggestion, setForkSuggestion] = useState<{ checkpointId: string; instruction: string } | null>(null);
   const loadSeq = useRef(0);
   // the ?run=&node= this page was opened with, read once: the URL is rewritten as you navigate, and
   // React's development mode mounts twice, so reading it again later would find it already replaced
@@ -521,9 +523,25 @@ export default function Dashboard({
                     loading={sliceLoading}
                   />
                 }
-                forkPanel={(checkpoint: CheckpointSummary) => (
-                  <ForkPanel key={checkpoint.checkpoint_id} checkpoint={checkpoint} onForked={onForked} />
-                )}
+                forkPanel={(checkpoint: CheckpointSummary) => {
+                  const suggested =
+                    forkSuggestion?.checkpointId === checkpoint.checkpoint_id ? forkSuggestion.instruction : undefined;
+                  return (
+                    <ForkPanel
+                      key={`${checkpoint.checkpoint_id}:${suggested ? "suggested" : ""}`}
+                      checkpoint={checkpoint}
+                      onForked={(r) => {
+                        setForkSuggestion(null);
+                        onForked(r);
+                      }}
+                      suggestedInstruction={suggested}
+                    />
+                  );
+                }}
+                onSuggestFork={(checkpoint, instruction) => {
+                  setForkSuggestion({ checkpointId: checkpoint.checkpoint_id, instruction });
+                  setSelected(checkpoint.boundary_event_id);
+                }}
               />
             )}
           </aside>

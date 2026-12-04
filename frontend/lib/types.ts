@@ -316,3 +316,49 @@ export interface ForkJobView {
   worker_online: boolean;
   run_started: boolean;
 }
+
+export interface DiagnosisJob {
+  run_id: string;
+  status: "running" | "done" | "failed";
+  model: string;
+  started_at: string;
+  finished_at: string | null;
+  root_cause_event_id: string | null;
+  explanation: string | null;
+  evidence_event_ids: string[];
+  confidence: "low" | "medium" | "high" | null;
+  recommended_checkpoint_id: string | null;
+  suggested_instruction: string | null;
+  cost_usd: number | null;
+  tool_calls: number | null;
+  error: string | null;
+}
+
+export interface ComparisonStep {
+  event_id: string;
+  sequence_number: number;
+  type: string;
+  name: string;
+  status: string;
+  summary: string;
+}
+
+export interface ComparisonOutcome {
+  run_id: string;
+  status: string;
+  passed: boolean | null;
+  validation_event_id: string | null;
+  model_calls: number;
+  steps: ComparisonStep[];
+}
+
+export interface RunComparison {
+  run_id: string;
+  parent_run_id: string;
+  checkpoint_id: string;
+  fork_sequence_number: number;
+  instruction: string | null;
+  original: ComparisonOutcome;
+  fork: ComparisonOutcome;
+  files: { path: string; change: "different" | "only_original" | "only_fork"; diff: string }[];
+}

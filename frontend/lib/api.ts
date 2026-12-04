@@ -10,6 +10,8 @@ import type {
   AgentDetail,
   AgentSummary,
   CreatedAgent,
+  DiagnosisJob,
+  RunComparison,
   ForkJobView,
   Me,
   Run,
@@ -98,6 +100,9 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ instruction: instruction || null, background: true }),
     }),
+  diagnosis: (runId: string) => request<DiagnosisJob | null>(`/runs/${enc(runId)}/diagnosis`),
+  startDiagnosis: (runId: string) => request<DiagnosisJob>(`/runs/${enc(runId)}/diagnosis`, { method: "POST" }),
+  compare: (runId: string) => request<RunComparison>(`/runs/${enc(runId)}/compare`),
   startDemo: () => request<{ run_id: string }>("/demo/runs", { method: "POST" }),
   streamUrl: (runId: string) => `${API_BASE}/runs/${enc(runId)}/stream`,
 };
