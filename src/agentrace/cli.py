@@ -162,6 +162,15 @@ def cmd_worker(args: argparse.Namespace) -> int:
     return worker_main(args.adapter_module, args.home)
 
 
+def cmd_raw_trace(args: argparse.Namespace) -> int:
+    """Print a run's raw trace: what the debugger sees in the raw evaluation condition."""
+    from agentrace.debugger.raw_trace import export_raw_trace, render
+
+    trace = export_raw_trace(Store.open(args.home), args.run_id)
+    print(trace.model_dump_json(indent=2) if args.json else render(trace))
+    return 0
+
+
 def cmd_diagnose(args: argparse.Namespace) -> int:
     from agentrace.debugger.agent import main as diagnose_main
 
@@ -222,12 +231,21 @@ def build_parser() -> argparse.ArgumentParser:
                              "$AGENTRACE_ADAPTER_MODULES)")
     worker.set_defaults(func=cmd_worker)
 
+    raw = sub.add_parser("raw-trace", help="print a run's raw trace (events with inputs/outputs, no graph): "
+                                           "what the debugger sees in the raw evaluation condition")
+    raw.add_argument("run_id")
+    raw.add_argument("--json", action="store_true", help="structured JSON instead of one line per event")
+    raw.set_defaults(func=cmd_raw_trace)
+
     diag = sub.add_parser("diagnose", help="diagnose a failed run with the debugging agent")
     diag.add_argument("run_id")
     diag.add_argument("--mode", choices=["scripted", "llm"], default="scripted",
                       help="scripted = deterministic demo heuristic; llm = Claude via native tool use")
     diag.add_argument("--model", default=None, help="LLM model id (default: claude-opus-5-5)")
     diag.add_argument("--allow-fork", action="store_true", help="authorize the fork_checkpoint tool")
+    diag.add_argument("--condition", choices=["graph", "raw"], default="graph",
+                      help="llm mode: graph = AgenTrace's tools; raw = only the run's raw trace in the prompt "
+                           "(evaluation baseline; see `agentrace raw-trace`)")
     diag.set_defaults(func=cmd_diagnose)
 
     return p

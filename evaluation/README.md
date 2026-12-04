@@ -11,8 +11,8 @@ The evaluation suite is not implemented in MVP 0. This file records the plan and
 
 | Need | Existing mechanism |
 |---|---|
-| Same tools for every debugging condition | `agentrace.debugger.tools.TOOL_SPECS` + `DebugToolbox`; pass a subset of specs to an LLM to create the "raw trace" vs "graph" conditions |
-| Events inspected / fraction of trace | `DebugToolbox.metrics.inspected_event_ids`, `DiagnosisMetrics.fraction_inspected` |
+| The two H1 conditions | `LLMDebugger(condition="graph")`: AgenTrace's tools (dependency slices, file history, diffs). `LLMDebugger(condition="raw")`: no trace tools; the run's **raw trace** (`agentrace.debugger.raw_trace`: task, status and ordered events with inputs, outputs and errors) goes in the prompt. That's what conventional tracing shows, with no artifact versions, reads/writes, edges, diffs, checkpoints or fork lineage. Both submit the same `Diagnosis` (the raw one without artifact or checkpoint fields), scored on `root_cause_event_id`. CLI: `agentrace diagnose RUN --mode llm --condition raw\|graph`; see what the raw condition sees with `agentrace raw-trace RUN`. |
+| Events inspected / fraction of trace | `DebugToolbox.metrics.inspected_event_ids`, `DiagnosisMetrics.fraction_inspected` (1.0 in the raw condition, where the whole trace is shown; `response_chars` is then the trace's size) |
 | Tool calls, response size | `DebugToolbox.log`, `DebugToolbox.metrics` |
 | Tokens and turns | `DiagnosisMetrics.input_tokens/output_tokens/turns` (LLM mode) |
 | Structured, comparable output | `Diagnosis` (root cause, evidence, affected artifacts, checkpoint, confidence) |
