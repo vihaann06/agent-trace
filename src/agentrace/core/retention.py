@@ -4,7 +4,8 @@
 checkpoints, controls, fork jobs, a saved diagnosis, and a fork's restored workspace under
 ``$AGENTRACE_HOME/workspaces``). Forks depend on their parent's checkpoints and files, so a run
 with forks is only deleted with ``cascade=True``, which deletes its forks (recursively) too.
-A run that is still running is never deleted. Agents' own workspaces are never touched.
+A run that is still running is never deleted here (deleting a whole agent, which first revokes its
+keys, does: ``core.agents.delete_agent``). Agents' own workspaces are never touched.
 
 File contents are shared between runs (content-addressed), so deleting a run frees nothing by
 itself; ``gc_blobs`` then removes the snapshots no remaining file version or checkpoint uses.
@@ -48,12 +49,17 @@ def delete_run(store: Store, run_id: str, cascade: bool = False) -> Deleted:
     if running:
         raise ConflictError(f"cannot delete a run that is still running: {', '.join(running)}")
     store.db.delete_runs(doomed)
-    for r in doomed:
+    delete_run_files(store, doomed)
+    return Deleted(run_ids=doomed)
+
+
+def delete_run_files(store: Store, run_ids: list[str]) -> None:
+    """The files this server keeps per run, outside the database: saved diagnoses, restored forks."""
+    for r in run_ids:
         (store.home / "diagnoses" / f"{r}.json").unlink(missing_ok=True)
         workspace = store.workspaces_dir / r  # only forks restored by this server live here
         if workspace.is_dir():
             shutil.rmtree(workspace, ignore_errors=True)
-    return Deleted(run_ids=doomed)
 
 
 def gc_blobs(store: Store, min_age_s: float = 3600) -> Reclaimed:

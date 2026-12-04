@@ -577,6 +577,13 @@ class Database:
     def list_agents(self) -> list[Agent]:
         return self._query_models(Agent, "SELECT * FROM agents ORDER BY created_at")
 
+    def delete_project_records(self, project_id: str) -> None:
+        """Delete a project's agent, API keys, fork jobs and worker heartbeat (not its runs: see
+        ``delete_runs``, which must run first since run_sources reference the keys)."""
+        with self.transaction():
+            for table in ("fork_jobs", "worker_heartbeats", "api_keys", "agents"):
+                self._conn.execute(f"DELETE FROM {table} WHERE project_id = ?", (project_id,))
+
     def project_exists(self, project_id: str) -> bool:
         """True if any agent, run or API key already uses this project id."""
         return bool(self._query(

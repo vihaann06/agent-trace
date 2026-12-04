@@ -130,3 +130,33 @@ def regenerate_key(store: Store, agent_id: str) -> CreatedAgent:
                 revoke_key(store, key.key_id)
         created = create_key(store, agent.project_id, agent.name)
     return CreatedAgent(summary=summarize(store, agent), api_key=created.secret)
+
+
+class DeletedAgent(BaseModel):
+    agent_id: str
+    project_id: str
+    run_ids: list[str]
+
+
+def delete_agent(store: Store, agent_id: str) -> DeletedAgent:
+    """Delete an agent and everything it sent: its runs (with their forks), fork jobs, API keys and
+    worker status. Its keys are revoked first, so a process still using one is refused from then
+    on (which also makes deleting runs that are still in progress safe). Nothing on the agent's own
+    machine is touched. Not undoable; file snapshots are reclaimed by ``agentrace gc``."""
+    from agentrace.core.retention import delete_run_files
+
+    agent = get_agent(store, agent_id)
+    project = agent.project_id
+    for key in store.db.list_api_keys():
+        if key.project_id == project:
+            revoke_key(store, key.key_id)
+    doomed, todo = [], [r.run_id for r in store.db.list_runs(project)]
+    while todo:  # the project's runs, and forks of them (wherever they were recorded)
+        run_id = todo.pop()
+        if run_id not in doomed:
+            doomed.append(run_id)
+            todo += store.db.child_run_ids(run_id)
+    store.db.delete_runs(doomed)
+    store.db.delete_project_records(project)
+    delete_run_files(store, doomed)
+    return DeletedAgent(agent_id=agent_id, project_id=project, run_ids=doomed)
