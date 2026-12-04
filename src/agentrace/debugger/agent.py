@@ -207,6 +207,7 @@ Your job:
 3. Identify the earliest event whose behaviour introduced the fault (the root cause), not merely where it surfaced.
 4. Cite specific event and artifact ids as evidence.
 5. Recommend the checkpoint immediately before the root-cause event, so it can be re-run with a corrected instruction.
+The root cause must be one of the run's model calls or tool calls: not the task statement, an agent start/end marker, or the validation itself.
 Inspect only what you need. When done, call submit_diagnosis exactly once."""
 
 # --- the raw condition (evaluation baseline): the same task, with only a conventional trace ---
@@ -219,6 +220,7 @@ You are given the run's trace: its task, its status, and its events in order. Ea
 2. Work out how the fault arose, from the events' inputs and outputs.
 3. Identify the earliest event whose behaviour introduced the fault (the root cause), not merely where it surfaced.
 4. Cite specific event ids as evidence.
+The root cause must be one of the run's model calls or tool calls: not the task statement, an agent start/end marker, or the validation itself.
 When done, call submit_diagnosis exactly once."""
 
 # no artifact or checkpoint fields: the raw trace has neither
@@ -250,6 +252,11 @@ class LLMDebugger:
 
     def _client(self) -> Any:
         if self.client is None:
+            if not os.environ.get("ANTHROPIC_API_KEY") and os.environ.get("OPENROUTER_API_KEY"):
+                from agentrace.debugger.openrouter import OpenRouterAnthropic  # Claude through OpenRouter
+
+                self.client = OpenRouterAnthropic()
+                return self.client
             try:
                 import anthropic
             except ImportError as exc:  # pragma: no cover - depends on optional extra
