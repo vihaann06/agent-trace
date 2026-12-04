@@ -52,7 +52,27 @@ def describe(store: Store, event_id: str | None) -> str:
     return f"#{e.sequence_number} {e.name}" + (f" {path}" if path else "")
 
 
-def diagnose(store: Store, case: dict, condition: str, model: str) -> dict:
+def openrouter_balance() -> float | None:
+    """Credit left on the OpenRouter account (None if it cannot be read)."""
+    import urllib.request
+
+    req = urllib.request.Request("https://openrouter.ai/api/v1/credits",
+                                 headers={"Authorization": f"Bearer {os.environ.get('OPENROUTER_API_KEY', '')}"})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            data = json.load(resp)["data"]
+        return float(data["total_credits"]) - float(data["total_usage"])
+    except Exception:  # noqa: BLE001 - a failed check must not stop the suite
+        return None
+
+
+def diagnose(store: Store, case: dict, condition: str, model: str, min_credit: float | None = None) -> dict:
+    if min_credit is not None:
+        balance = openrouter_balance()
+        if balance is not None and balance < min_credit:
+            return {"case_id": case["case_id"], "task": case["task"], "category": case["category"],
+                    "condition": condition, "run_id": case["run_id"], "skipped": True,
+                    "error": f"skipped: OpenRouter balance ${balance:.2f} below --min-credit ${min_credit:.2f}"}
     client = None
     if not os.environ.get("ANTHROPIC_API_KEY"):
         from agentrace.debugger.openrouter import OpenRouterAnthropic
@@ -142,6 +162,8 @@ def main() -> int:
     p.add_argument("--workers", type=int, default=1, help="diagnoses at once (OpenRouter rate-limits new accounts)")
     p.add_argument("--home", default=None, help="AgenTrace data directory holding the runs")
     p.add_argument("--out", type=Path, default=None)
+    p.add_argument("--min-credit", type=float, default=None,
+                   help="stopping rule: skip the remaining diagnoses once the OpenRouter balance is below this")
     p.add_argument("--resume", action="store_true",
                    help="keep the successful diagnoses already in --out/results.jsonl and run only the rest")
     args = p.parse_args()
@@ -180,7 +202,10 @@ def main() -> int:
     with ThreadPoolExecutor(max_workers=args.workers) as pool, results.open("w") as f:
         for row in rows:
             f.write(json.dumps(row) + "\n")
-        for row in pool.map(lambda job: diagnose(store, *job, args.model), jobs):
+        for row in pool.map(lambda job: diagnose(store, *job, args.model, args.min_credit), jobs):
+            if row.get("skipped"):
+                print(f"  {row['case_id']:<16} {row['condition']:<6} {row['error']}")
+                continue
             rows.append(row)
             f.write(json.dumps(row) + "\n")
             f.flush()
