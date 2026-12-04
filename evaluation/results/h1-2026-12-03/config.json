@@ -1,0 +1,12 @@
+{
+  "model": "claude-opus-5-5",
+  "cases": 10,
+  "conditions": [
+    "raw",
+    "graph"
+  ],
+  "trials": 1,
+  "date": "2026-12-03",
+  "agentrace_commit": "3d0abd4",
+  "provider": "openrouter"
+}

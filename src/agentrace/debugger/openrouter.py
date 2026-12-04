@@ -67,6 +67,16 @@ def _to_openai(messages: list[dict]) -> list[dict]:
     return out
 
 
+def _in_flight_budget(exc: Any) -> bool:
+    """A 402 that OpenRouter raises while credit is reserved for in-flight requests (not an empty balance)."""
+    if getattr(exc, "status_code", None) != 402:
+        return False
+    body = getattr(exc, "body", None)
+    err = body.get("error", body) if isinstance(body, dict) else {}
+    reason = ((err or {}).get("metadata") or {}).get("reason") if isinstance(err, dict) else None
+    return reason == "in_flight_budget_exhausted" or "in-flight" in str(exc)
+
+
 class OpenRouterAnthropic:
     def __init__(self, api_key: str | None = None, reasoning_effort: str | None = "high", timeout: float = 600):
         import openai
@@ -118,13 +128,14 @@ class OpenRouterAnthropic:
                                usage=SimpleNamespace(input_tokens=usage.prompt_tokens, output_tokens=usage.completion_tokens))
 
     def _with_rate_limit_retries(self, request: dict):
+        """Wait out 429s, and 402s that only mean credit is held by requests that have not settled yet."""
         import openai
 
         for wait in (*RATE_LIMIT_WAITS_S, None):
             try:
                 return self._client.chat.completions.create(**request)
-            except openai.RateLimitError as exc:
-                if wait is None:
+            except (openai.RateLimitError, openai.APIStatusError) as exc:
+                if wait is None or not (isinstance(exc, openai.RateLimitError) or _in_flight_budget(exc)):
                     raise
                 retry_after = exc.response.headers.get("retry-after") if exc.response is not None else None
                 self.rate_limited_s += float(retry_after) if retry_after and retry_after.isdigit() else wait
