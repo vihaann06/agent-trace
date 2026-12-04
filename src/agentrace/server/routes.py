@@ -8,7 +8,8 @@ from fastapi import APIRouter, Query, Request
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel
 
-from agentrace.core import controls, fork_jobs
+from agentrace.core import controls, diagnoses, fork_jobs
+from agentrace.core.compare import RunComparison, compare_fork
 from agentrace.core.launchers import LauncherInfo, get_launcher, list_launchers
 from agentrace.core.queries import (
     ArtifactContent,
@@ -86,6 +87,25 @@ def get_run(request: Request, run_id: str) -> Run:
 @router.get("/runs/{run_id}/summary")
 def get_run_summary(request: Request, run_id: str) -> RunSummary:
     return _q(request).get_run_summary(run_id)
+
+
+@router.get("/runs/{run_id}/compare")
+def get_comparison(request: Request, run_id: str) -> RunComparison:
+    """A fork against the run it was forked from: steps after the checkpoint, outcomes, files."""
+    return compare_fork(_store(request), run_id)
+
+
+@router.get("/runs/{run_id}/diagnosis")
+def get_diagnosis(request: Request, run_id: str) -> diagnoses.DiagnosisJob | None:
+    _q(request).get_run(run_id)  # 404 for an unknown run
+    return diagnoses.get(_store(request), run_id)
+
+
+@router.post("/runs/{run_id}/diagnosis")
+def start_diagnosis(request: Request, run_id: str) -> diagnoses.DiagnosisJob:
+    """Claude diagnoses the run through AgenTrace's tools, read-only, in the background."""
+    factory = getattr(request.app.state, "diagnosis_client_factory", None) or diagnoses.default_client
+    return diagnoses.start(_store(request), run_id, client_factory=factory)
 
 
 @router.get("/runs/{run_id}/events")
