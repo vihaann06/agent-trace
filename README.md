@@ -8,6 +8,14 @@ The research question is whether explicit artifact-level dependencies reduce the
 
 ![Dashboard: upstream slice from the failed validation, root cause selected](docs/img/dashboard-root-cause.png)
 
+## Results so far
+
+On 38 failed runs of a real coding agent (Qwen3.6-35B-A3B), Claude Opus 5.5 found the exact
+root-cause step in **38/38** with AgenTrace, **35/38** from a trace with per-step file diffs, and
+**9/38** from a conventional trace. On long runs (41-63 steps) AgenTrace was as accurate as the
+diff baseline at **2.6x lower cost**. See [`evaluation/results/h1-final/report.md`](evaluation/results/h1-final/report.md)
+and [`evaluation/README.md`](evaluation/README.md) (including the H2 recovery pilot).
+
 ## Status: MVP 0
 
 | Capability | Where |
@@ -22,6 +30,12 @@ The research question is whether explicit artifact-level dependencies reduce the
 | LLM debugging tools and debugging agents (scripted baseline + Claude) | `src/agentrace/debugger/` |
 | Deterministic faulty demo agent | `src/agentrace/demo/`, `examples/demo_agent.py` |
 | Remote agents: trace sinks, `HttpSink`, ingest API with API keys, over Tailscale | `sdk/sinks/`, `ingest/`, `server/ingest_app.py` |
+| Agents in the dashboard: create an agent, its API key and setup guide, per-agent workspaces; forks of remote runs run on the agent's machine (`agentrace worker`) | `server/agent_routes.py`, `sdk/worker.py`, `frontend/` |
+| Diagnose from the dashboard: Claude finds a failed run's root cause through AgenTrace (read-only) and offers a prefilled fork from the checkpoint before it | `core/diagnoses.py`, `frontend/components/RunInsights.tsx` |
+| Fork vs original: outcomes, files that ended differently, steps on each side | `core/compare.py` |
+| Credential redaction before trace data leaves the agent (on by default) | `sdk/redact.py` |
+| Deleting runs (with their forks) and reclaiming unused snapshots: `agentrace delete-run`, `agentrace gc` | `core/retention.py` |
+| Evaluation: raw / raw + diffs / graph debugging conditions, H1 suites, H2 recovery pilot | `debugger/raw_trace.py`, `evaluation/` |
 
 ## Setup
 
@@ -213,7 +227,7 @@ docs/                  architecture, roadmap, progress log
 - [`docs/roadmap.md`](docs/roadmap.md): MVP 1–5
 - [`docs/progress.md`](docs/progress.md): commit-by-commit progress, decisions, limitations
 - [`docs/remote-agents.md`](docs/remote-agents.md): API keys, Tailscale setup, security model, protocol
-- [`evaluation/README.md`](evaluation/README.md): planned H1/H2 experiments and the hooks already in place
+- [`evaluation/README.md`](evaluation/README.md): the H1 and H2 experiments, how to reproduce them, results
 
 ## Known limitations (MVP 0)
 
@@ -221,7 +235,7 @@ docs/                  architecture, roadmap, progress log
 - Writes are detected by re-hashing the whole workspace around every tool call (O(total bytes)). Reads are visible only when declared. Shell commands and subprocesses are not traced.
 - `INVOKED` and `TOOL_RESULT` edges follow an agent-loop convention rather than observed data flow, and are excluded from default slices.
 - Only adapter-managed agent state and regular workspace files are restored. Empty directories are not versioned. External side effects (APIs, databases, processes) are not. Symlinks are skipped.
-- A fork resumes the whole remaining plan. It does not do selective recovery that preserves independent downstream work (MVP 4).
+- A fork resumes the whole remaining plan. It does not do selective recovery that preserves independent downstream work (MVP 4). Testing a diagnosis by forking (MVP 3) is a manual step: the dashboard prefills the fork, the user starts it and compares.
 - The demo's planner and the scripted debugger are deterministic stand-ins. Only `--mode llm` exercises a real model.
 - Live updates poll SQLite every 0.5 s through SSE, and the runs panel polls every 2 s.
 - Steering and stop take effect only at the agent's next step boundary. A long model call finishes first.

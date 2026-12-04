@@ -159,3 +159,16 @@ Phase 1 and 2 of letting other people's agents send runs to this server. The tag
   - leases and timeouts for workers that die mid-fork;
   - "+ New run" for remote agents;
   - accounts.
+
+## Evaluation (H1, H2 pilot) and the gaps after it (branch `productionize`)
+
+- **Demo coding agent** (`~/coding-agent-demo`, Qwen3.6-35B-A3B over OpenRouter, traced with the SDK). Tasks with hidden acceptance tests; fault injection (`corrupt_write`, `stale_read`, and the side effects `corrupt_on_tests` and `revert`); 8-ticket sessions handed out one ticket at a time; a collector that labels root causes outside the trace and keeps side-effect cases only if the run passes with the file restored.
+- **Debugger conditions.** `raw` (a conventional trace in the prompt), `raw_diffs` (plus each step's file diffs, as a git commit per step would give) and `graph` (AgenTrace's tools). OpenRouter shim with retries for 429s and in-flight credit 402s, and prompt caching from the second turn.
+- **H1 results** (`evaluation/results/h1-final/report.md`). 38 failed runs, Claude Opus 5.5, one diagnosis per run and condition: AgenTrace 38/38, raw + diffs 35/38 (p = 0.25 vs AgenTrace), raw 9/38. On the 28 long runs AgenTrace and raw + diffs were both 28/28, and AgenTrace cost 2.6x less ($0.14 vs $0.37). A blind judge (Sonnet 5.5) scored mechanisms; exact McNemar tests and Wilson intervals throughout.
+- **H2 pilot** (`evaluation/results/h2-pilot/report.md`). Informed restart vs AgenTrace fork, same instruction from AgenTrace's diagnosis, 10 failed runs x 2 trials (`python -m coding_agent.recover`, forks through the dashboard API and the agent's worker).
+- **Filled gaps.**
+  - Diagnose from the dashboard (`core/diagnoses.py`, `POST/GET /runs/{id}/diagnosis`): read-only, kept on disk, with the checkpoint before the root cause and a fork prefilled with the diagnosis.
+  - Fork vs original (`core/compare.py`, `GET /runs/{id}/compare`): outcomes, files that ended differently, steps on both sides.
+  - Credential redaction in the SDK (`sdk/redact.py`), on by default.
+  - Deleting runs with their forks and reclaiming snapshots (`core/retention.py`, `DELETE /runs/{id}`, `agentrace delete-run`, `agentrace gc`).
+- **Open:** selective recovery (MVP 4); automatic diagnosis testing by fork (MVP 3 is manual: prefilled fork plus comparison); accounts and hosting; rate limiting; integrations beyond the Python SDK.
