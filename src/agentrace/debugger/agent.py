@@ -49,14 +49,16 @@ class DiagnosisMetrics(BaseModel):
     input_tokens: int | None = None
     output_tokens: int | None = None
     turns: int | None = None
+    tool_counts: dict[str, int] | None = None  # trace-tool calls by tool name (submit_diagnosis excluded)
 
 
 class DiagnosisResult(BaseModel):
     mode: Literal["scripted", "llm"]
     run_id: str
     # graph: AgenTrace's tools (dependency graph, files, diffs); raw: only the run's raw trace in the
-    # prompt, as conventional tracing would show it (evaluation baseline, debugger/raw_trace.py)
-    condition: Literal["graph", "raw", "raw_diffs"] = "graph"
+    # prompt, as conventional tracing would show it (evaluation baseline, debugger/raw_trace.py);
+    # span_diffs: the spans + file-diff span events through Alyx/Phoenix-style query tools (span_tools.py)
+    condition: Literal["graph", "raw", "raw_diffs", "span_diffs"] = "graph"
     diagnosis: Diagnosis | None
     metrics: DiagnosisMetrics
     error: str | None = None
@@ -232,6 +234,18 @@ RAW_DIFFS_SYSTEM_PROMPT = RAW_SYSTEM_PROMPT.replace(
 )
 assert RAW_DIFFS_SYSTEM_PROMPT != RAW_SYSTEM_PROMPT
 
+# span_diffs: the same data as raw_diffs, as OpenTelemetry spans behind trace-query tools (span_tools.py)
+SPAN_SYSTEM_PROMPT = """You are a debugging agent investigating a failed AI-agent execution.
+
+The run was traced with OpenTelemetry (OpenInference conventions) and you can query its trace with tools. Each span is a model call (LLM), a tool call (TOOL), a user message, an agent start/end marker (AGENT), or a validation (EVALUATOR, a check of the result), with its inputs and outputs (input.value / output.value) and status. A span whose step changed files in the workspace carries a workspace.file_changed span event for each file, with a unified diff (observed by diffing the workspace after every step, like a git commit after each step). Span ids (evt_...) identify the run's events.
+
+1. Find the failing validation or failed span: the observed failure (start with get_trace_preview).
+2. Work out how the fault arose, from the spans' inputs, outputs and file changes.
+3. Identify the earliest span whose behaviour introduced the fault (the root cause), not merely where it surfaced.
+4. Cite specific span ids as evidence.
+The root cause must be one of the run's model calls or tool calls: not the task statement, an agent start/end marker, or the validation itself.
+Inspect only what you need. When done, call submit_diagnosis exactly once."""
+
 # no artifact or checkpoint fields: the raw trace has neither
 RAW_SUBMIT_TOOL: dict[str, Any] = {
     "name": "submit_diagnosis",
@@ -248,17 +262,19 @@ RAW_SUBMIT_TOOL: dict[str, Any] = {
 
 class LLMDebugger:
     def __init__(self, toolbox: DebugToolbox, model: str | None = None, client: Any = None, max_turns: int = 30,
-                 condition: Literal["graph", "raw", "raw_diffs"] = "graph"):
+                 condition: Literal["graph", "raw", "raw_diffs", "span_diffs"] = "graph"):
         """``condition="raw"``: the evaluation baseline. The model gets the run's raw trace in its
         prompt and no trace tools, only submit_diagnosis; the toolbox is used only to read the store.
-        ``condition="raw_diffs"``: the same, with each event's workspace file diffs in the trace."""
-        if condition not in ("graph", "raw", "raw_diffs"):
-            raise ValueError(f"condition must be 'graph', 'raw' or 'raw_diffs', not {condition!r}")
+        ``condition="raw_diffs"``: the same, with each event's workspace file diffs in the trace.
+        ``condition="span_diffs"``: the raw_diffs data as OpenTelemetry spans, through span query tools."""
+        if condition not in ("graph", "raw", "raw_diffs", "span_diffs"):
+            raise ValueError(f"condition must be 'graph', 'raw', 'raw_diffs' or 'span_diffs', not {condition!r}")
         self.tb = toolbox
         self.model = model or os.environ.get("AGENTRACE_DEBUG_MODEL") or DEFAULT_MODEL
         self.client = client
         self.max_turns = max_turns
         self.condition = condition
+        self.span_tb = None  # span_diffs: the SpanToolbox over the run being diagnosed
 
     def _client(self) -> Any:
         if self.client is None:
@@ -291,6 +307,20 @@ class LLMDebugger:
             prompt = f"Diagnose run {run_id}.{hint}\n\n<trace>\n{text}\n</trace>"
             system = RAW_DIFFS_SYSTEM_PROMPT if self.condition == "raw_diffs" else RAW_SYSTEM_PROMPT
             return system, [RAW_SUBMIT_TOOL], prompt, metrics
+        if self.condition == "span_diffs":
+            from agentrace.debugger.span_tools import SPAN_TOOL_SPECS, SpanToolbox
+
+            self.span_tb = tb = SpanToolbox(self.tb.store, run_id, diffs=True)
+            total = len(self.tb.store.db.list_events(run_id))
+
+            def span_metrics(**extra: Any) -> DiagnosisMetrics:
+                n = len(tb.metrics.inspected_event_ids)
+                return DiagnosisMetrics(tool_calls=tb.metrics.tool_calls, response_chars=tb.metrics.response_chars,
+                                        events_inspected=n, total_events=total,
+                                        fraction_inspected=round(n / total, 3) if total else 0.0, **extra)
+
+            return (SPAN_SYSTEM_PROMPT, [*SPAN_TOOL_SPECS, RAW_SUBMIT_TOOL],
+                    f"Diagnose the run traced as {run_id}.{hint}", span_metrics)
         tools = [dict(t) for t in TOOL_SPECS if self.tb.allow_fork or t["name"] != "fork_checkpoint"] + [SUBMIT_TOOL]
         return SYSTEM_PROMPT, tools, f"Diagnose run {run_id}.{hint}", lambda **extra: _metrics(self.tb, run_id, **extra)
 
@@ -300,6 +330,7 @@ class LLMDebugger:
         messages: list[dict[str, Any]] = [{"role": "user", "content": prompt}]
         input_tokens = output_tokens = 0
         nudged = False
+        tool_counts: dict[str, int] = {}
         result = lambda **kw: DiagnosisResult(mode="llm", run_id=run_id, condition=self.condition, **kw)  # noqa: E731
 
         for turn in range(1, self.max_turns + 1):
@@ -317,7 +348,7 @@ class LLMDebugger:
             input_tokens += getattr(usage, "input_tokens", 0) or 0
             output_tokens += getattr(usage, "output_tokens", 0) or 0
             metrics = lambda: base_metrics(input_tokens=input_tokens, output_tokens=output_tokens,  # noqa: E731
-                                           turns=turn)
+                                           turns=turn, tool_counts=dict(tool_counts))
 
             if response.stop_reason == "refusal":
                 return result(diagnosis=None, metrics=metrics(), error="model refused the request")
@@ -342,10 +373,12 @@ class LLMDebugger:
                         content, is_error = "Diagnosis recorded.", False
                     except ValidationError as exc:
                         content, is_error = f"Invalid diagnosis: {exc}", True
-                elif self.condition != "graph":  # only submit_diagnosis exists in the raw conditions
+                elif self.condition in ("raw", "raw_diffs"):  # only submit_diagnosis exists in the raw conditions
                     content, is_error = f"Unknown tool {block.name!r}; call submit_diagnosis.", True
                 else:
-                    payload = self.tb.call(block.name, block.input)
+                    tool_counts[block.name] = tool_counts.get(block.name, 0) + 1
+                    tb = self.span_tb if self.condition == "span_diffs" else self.tb
+                    payload = tb.call(block.name, block.input)
                     content, is_error = json.dumps(payload, default=str), "error" in payload
                 results.append({"type": "tool_result", "tool_use_id": block.id, "content": content, "is_error": is_error})
             if diagnosis is not None:
@@ -353,7 +386,8 @@ class LLMDebugger:
             messages.append({"role": "user", "content": results})
 
         return result(diagnosis=None,
-                      metrics=base_metrics(input_tokens=input_tokens, output_tokens=output_tokens, turns=self.max_turns),
+                      metrics=base_metrics(input_tokens=input_tokens, output_tokens=output_tokens, turns=self.max_turns,
+                                           tool_counts=dict(tool_counts)),
                       error=f"no diagnosis within {self.max_turns} turns")
 
 

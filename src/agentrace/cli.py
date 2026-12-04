@@ -274,7 +274,7 @@ def build_parser() -> argparse.ArgumentParser:
                       help="scripted = deterministic demo heuristic; llm = Claude via native tool use")
     diag.add_argument("--model", default=None, help="LLM model id (default: claude-opus-5-5)")
     diag.add_argument("--allow-fork", action="store_true", help="authorize the fork_checkpoint tool")
-    diag.add_argument("--condition", choices=["graph", "raw", "raw_diffs"], default="graph",
+    diag.add_argument("--condition", choices=["graph", "raw", "raw_diffs", "span_diffs"], default="graph",
                       help="llm mode: graph = AgenTrace's tools; raw = only the run's raw trace in the prompt; "
                            "raw_diffs = the raw trace plus each event's file diffs (evaluation baselines; see "
                            "`agentrace raw-trace`)")
