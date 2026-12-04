@@ -171,3 +171,13 @@ def test_deleting_an_agent_removes_everything_it_sent(dash, ingest, store, tmp_p
     assert ingest.get("/v1/jobs/next", params={"wait": 0}, headers=auth).status_code == 401  # its key is dead
     assert store.db.get_run(other_run) is not None  # other agents keep their runs
     assert dash.delete(f"/agents/{agent_id}").status_code == 404
+
+
+def test_dashboard_origin_may_delete(dash):
+    """The browser asks first (CORS preflight); DELETE must be allowed for the dashboard's origin."""
+    from agentrace.server.app import DEFAULT_CORS
+
+    origin = DEFAULT_CORS.split(",")[0]
+    for path in ("/agents/agt_x", "/runs/run_x"):
+        r = dash.options(path, headers={"Origin": origin, "Access-Control-Request-Method": "DELETE"})
+        assert r.status_code == 200 and "DELETE" in r.headers["access-control-allow-methods"]
