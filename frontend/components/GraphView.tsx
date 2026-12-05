@@ -380,14 +380,16 @@ function GraphInner({ graph, selectedId, inspectorOpen = false, aspect = 1.6, li
           ...handles,
           animated: inSlice,
           label: inSlice ? style.label : undefined,
-          labelStyle: { fontSize: 9.5, fill: style.color },
+          labelStyle: { fontSize: 10.5, fontWeight: 500, fill: style.color },
           labelBgStyle: { fill: "#fafafa" },
-          markerEnd: { type: MarkerType.ArrowClosed, color: style.color, width: 14, height: 14 },
+          labelBgPadding: [4, 2],
+          markerEnd: { type: MarkerType.ArrowClosed, color: style.color, width: 11, height: 11 },
           style: {
             stroke: style.color,
             strokeWidth: inSlice ? style.width + 1.2 : style.width,
             strokeDasharray: style.dash,
-            opacity: dim ? 0.1 : 1,
+            // reads are many and long, so they stay quiet; writes (what changed a file) stay clear
+            opacity: dim ? 0.08 : inSlice ? 1 : e.edge_type === "READ_FROM" ? 0.55 : 0.95,
           },
         } satisfies RFEdge;
       });

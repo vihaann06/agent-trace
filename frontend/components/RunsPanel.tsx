@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import type { LauncherInfo, RunListItem } from "@/lib/types";
+import { timeAgo } from "./shell";
 import { shortId } from "./ui";
 
 function when(iso: string): string {
@@ -20,6 +21,17 @@ function Outcome({ item }: { item: RunListItem }) {
     return <span title={status === "failed" ? "crashed" : "validation failed"} className="inline-block h-2 w-2 rounded-full bg-red-500" />;
   if (item.validation === "passed") return <span title="validation passed" className="inline-block h-2 w-2 rounded-full bg-emerald-500" />;
   return <span title="completed" className="inline-block h-2 w-2 rounded-full border border-zinc-300" />;
+}
+
+/** One word for how the run ended, coloured only when it matters. */
+function Verdict({ item }: { item: RunListItem }) {
+  const { status } = item.run;
+  if (status === "running") return <span className="text-amber-600">Running</span>;
+  if (status === "stopped") return <span>Stopped</span>;
+  if (status === "failed") return <span className="text-red-600">Crashed</span>;
+  if (item.validation === "failed") return <span className="text-red-600">Failed</span>;
+  if (item.validation === "passed") return <span className="text-emerald-600">Passed</span>;
+  return <span>Done</span>;
 }
 
 function RunRow({
@@ -52,9 +64,8 @@ function RunRow({
           {depth > 0 && <span className="font-sans text-zinc-400">↳ fork </span>}
           {shortId(r.run_id)}
         </span>
-        <span className="block truncate text-[11px] text-zinc-400">
-          {when(r.started_at)} · {item.event_count} events
-          {r.status === "stopped" && " · stopped"}
+        <span className="block truncate text-[11px] text-zinc-400" title={when(r.started_at)}>
+          <Verdict item={item} /> · {timeAgo(r.started_at)} · {item.event_count} events
           {markRemote && item.remote && <span title={`Sent by a remote agent with the key “${item.remote.key_name}”`}> · remote</span>}
         </span>
       </span>
