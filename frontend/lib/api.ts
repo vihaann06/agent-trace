@@ -22,8 +22,29 @@ import type {
   RunSummary,
   TraceEvent,
 } from "./types";
+import { supabase } from "./supabase";
 
 export const API_BASE = process.env.NEXT_PUBLIC_AGENTRACE_API ?? "http://127.0.0.1:8000";
+
+/** The signed-in user's access token, kept current by AuthProvider (for URLs that cannot carry headers). */
+let accessToken: string | null = null;
+export function setAccessToken(token: string | null) {
+  accessToken = token;
+}
+
+/** With accounts on: the session's access token (supabase-js refreshes it before it expires). */
+async function authHeaders(): Promise<Record<string, string>> {
+  if (!supabase) return {};
+  const { data } = await supabase.auth.getSession();
+  const token = data.session?.access_token ?? null;
+  accessToken = token;
+  return token ? { Authorization: `Bearer ${token}` } : {};
+}
+
+/** EventSource streams and links cannot send headers: the API accepts the token in the URL for those. */
+function withToken(url: string): string {
+  return accessToken ? `${url}${url.includes("?") ? "&" : "?"}access_token=${encodeURIComponent(accessToken)}` : url;
+}
 
 export class ApiError extends Error {
   constructor(
@@ -40,7 +61,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   try {
     res = await fetch(`${API_BASE}${path}`, {
       ...init,
-      headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) },
+      headers: { "Content-Type": "application/json", ...(await authHeaders()), ...(init?.headers ?? {}) },
       cache: "no-store",
     });
   } catch {
@@ -92,7 +113,7 @@ export const api = {
   event: (eventId: string) => request<EventDetail>(`/events/${enc(eventId)}`),
   diff: (eventId: string) => request<EventDiff>(`/events/${enc(eventId)}/diff`),
   artifactPreview: (id: string) => request<ArtifactContent>(`/artifacts/${enc(id)}/preview`),
-  artifactContentUrl: (id: string) => `${API_BASE}/artifacts/${enc(id)}/content`,
+  artifactContentUrl: (id: string) => withToken(`${API_BASE}/artifacts/${enc(id)}/content`),
   slice: (nodeId: string, direction: "upstream" | "downstream", edgeTypes: string) =>
     request<DependencySlice>(
       `/nodes/${enc(nodeId)}/${direction === "upstream" ? "dependencies" : "dependents"}?edge_types=${enc(edgeTypes)}`,
@@ -108,5 +129,5 @@ export const api = {
     request<{ run_ids: string[] }>(`/runs/${enc(runId)}${cascade ? "?cascade=true" : ""}`, { method: "DELETE" }),
   compare: (runId: string) => request<RunComparison>(`/runs/${enc(runId)}/compare`),
   startDemo: () => request<{ run_id: string }>("/demo/runs", { method: "POST" }),
-  streamUrl: (runId: string) => `${API_BASE}/runs/${enc(runId)}/stream`,
+  streamUrl: (runId: string) => withToken(`${API_BASE}/runs/${enc(runId)}/stream`),
 };

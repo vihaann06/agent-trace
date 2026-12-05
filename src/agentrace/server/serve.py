@@ -1,8 +1,9 @@
 """``agentrace serve``: the dashboard API, and optionally the ingest API, in one process.
 
-* The **dashboard API** (``server.app``) can read every run, steer, stop, fork and
-  launch agents, and has no authentication. It binds to 127.0.0.1 by default and
-  should stay there.
+* The **dashboard API** (``server.app``) can read runs, steer, stop, fork and launch
+  agents. Without accounts it has no authentication, binds to 127.0.0.1 by default
+  and should stay there. With accounts (``AGENTRACE_SUPABASE_URL``) every request
+  needs a signed-in user and sees only that user's data.
 * The **ingest API** (``server.ingest_app``) is what remote agents talk to, with
   API keys. It is off unless ``--ingest-host`` is given. ``--ingest-host
   tailscale`` binds to this machine's Tailscale address, so only devices on your
@@ -85,9 +86,9 @@ def is_loopback(host: str) -> bool:
         return False
 
 
-def warnings_for(dashboard: Listener, ingest: Listener | None) -> list[str]:
+def warnings_for(dashboard: Listener, ingest: Listener | None, accounts: bool = False) -> list[str]:
     warnings = []
-    if not is_loopback(dashboard.host):
+    if not is_loopback(dashboard.host) and not accounts:
         warnings.append(
             f"the dashboard API on {dashboard.host} has no authentication: anyone who can reach it can read "
             "every run and steer, stop or fork agents. Keep it on 127.0.0.1 unless you know why not."
@@ -121,20 +122,31 @@ def serve(
     ingest: Listener | None = None,
     home: str | Path | None = None,
     log_level: str = "info",
+    database_url: str | None = None,
 ) -> None:
+    """``database_url``: keep metadata in Postgres (Supabase) instead of SQLite; needs accounts."""
     from agentrace.server.app import create_app
+    from agentrace.server.auth import AuthConfig
     from agentrace.server.ingest_app import create_ingest_app
 
-    for warning in warnings_for(dashboard, ingest):
+    auth = AuthConfig.from_env()
+    if database_url and auth is None:
+        raise ServeError("AGENTRACE_DATABASE_URL is set but accounts are off: set AGENTRACE_SUPABASE_URL too")
+    for warning in warnings_for(dashboard, ingest, accounts=auth is not None):
         print(f"WARNING: {warning}")
-    store = Store.open(home)
+    try:
+        store = Store.open(home, database_url=database_url)
+    except Exception as exc:  # unreachable database, wrong password, schema not migrated
+        raise ServeError(f"cannot open the database: {exc}") from None
     ingest_url = f"http://{ingest.host}:{ingest.port}" if ingest is not None else None
-    servers = [_Server(uvicorn.Config(create_app(store=store, ingest_url=ingest_url), host=dashboard.host,
+    servers = [_Server(uvicorn.Config(create_app(store=store, ingest_url=ingest_url, auth=auth), host=dashboard.host,
                                       port=dashboard.port, log_level=log_level))]
     print(f"Dashboard API: http://{dashboard.host}:{dashboard.port}")
     if ingest is not None:
         servers.append(_Server(uvicorn.Config(create_ingest_app(store=store), host=ingest.host, port=ingest.port,
                                               log_level=log_level)))
         print(f"Ingest API:    http://{ingest.host}:{ingest.port}  (remote agents: AGENTRACE_API_URL)")
-    print(f"Data:          {store.home}")
+    print(f"Accounts:      {'on (' + auth.supabase_url + ')' if auth else 'off (single user)'}")
+    print(f"Database:      {store.db.description}")
+    print(f"Files:         {store.home}")
     asyncio.run(_serve_all(servers))

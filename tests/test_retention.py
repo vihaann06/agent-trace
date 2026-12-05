@@ -48,6 +48,7 @@ def test_deleting_a_fork_keeps_the_parent_and_gc_frees_only_unused_blobs(store, 
             store.blobs.get(v.content_hash)
 
 
+@pytest.mark.sqlite_only
 def test_api_and_cli(store, parent_and_fork, capsys):
     parent, fork = parent_and_fork
     with TestClient(create_app(store=store)) as c:
@@ -57,3 +58,12 @@ def test_api_and_cli(store, parent_and_fork, capsys):
     assert main(["--home", str(store.home), "delete-run", parent]) == 0
     assert main(["--home", str(store.home), "gc", "--min-age-hours", "0"]) == 0
     assert "removed" in capsys.readouterr().out
+
+
+def test_gc_keeps_snapshots_another_database_still_uses(store, tmp_path):
+    from agentrace.core.retention import gc_blobs
+
+    kept = store.blobs.put(b"used by a run in the server's Postgres database")
+    gone = store.blobs.put(b"used by nobody")
+    r = gc_blobs(store, min_age_s=0, also_used={kept})
+    assert store.blobs.exists(kept) and not store.blobs.exists(gone) and r.blobs >= 1

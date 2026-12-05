@@ -31,7 +31,7 @@ def test_slugify():
 
 def test_me(dash, monkeypatch):
     monkeypatch.setenv("AGENTRACE_USER_NAME", "Vihaan")
-    assert dash.get("/me").json() == {"name": "Vihaan", "mode": "single-user"}
+    assert dash.get("/me").json() == {"name": "Vihaan", "mode": "single-user", "user_id": None, "email": None}
 
 
 def test_create_agent_shows_the_key_once_and_waits_for_a_run(dash, store):

@@ -3,10 +3,14 @@
 The caller picks the run id; ``start_in_background`` returns once the agent has
 created that run in the database (so the dashboard can open it immediately), or
 raises if the agent failed before getting that far.
+
+The thread runs in a copy of the caller's context, so the run is owned by the account that
+started it (``storage.ownership``).
 """
 
 from __future__ import annotations
 
+import contextvars
 import logging
 import threading
 import time
@@ -31,7 +35,8 @@ def start_in_background(store: Store, run_id: str, target: Callable[[], Any], wa
         finally:
             _threads.pop(run_id, None)
 
-    thread = threading.Thread(target=body, name=f"agentrace-{run_id}", daemon=True)
+    context = contextvars.copy_context()
+    thread = threading.Thread(target=context.run, args=(body,), name=f"agentrace-{run_id}", daemon=True)
     _threads[run_id] = thread
     thread.start()
     deadline = time.monotonic() + wait_s

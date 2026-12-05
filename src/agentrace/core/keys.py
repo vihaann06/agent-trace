@@ -40,7 +40,8 @@ def _hash(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
-def create_key(store: Store, project_id: str, name: str = "") -> CreatedKey:
+def create_key(store: Store, project_id: str, name: str = "", owner_id: str | None = None) -> CreatedKey:
+    """``owner_id``: the account the key belongs to; its runs are that account's (None without accounts)."""
     if not _PROJECT_RE.match(project_id):
         raise InvalidRequestError(
             "project must be 1-100 characters: letters, digits, '.', '_' or '-', starting with a letter or digit"
@@ -53,6 +54,7 @@ def create_key(store: Store, project_id: str, name: str = "") -> CreatedKey:
         name=name.strip() or project_id,
         secret_hash=_hash(token),
         created_at=utcnow(),
+        owner_id=owner_id,
     )
     store.db.insert_api_key(key)
     return CreatedKey(key=key, secret=token)

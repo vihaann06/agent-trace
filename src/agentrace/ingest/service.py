@@ -11,11 +11,11 @@ one project):
   in the batch is stored. An event id that already belongs to another run is
   refused, so a known id cannot be used to overwrite someone else's event.
   (Artifact versions, edges and checkpoints are immutable: a repeated id is ignored.)
+
+With accounts, runs created through a key belong to the key's owner.
 """
 
 from __future__ import annotations
-
-import sqlite3
 
 from pydantic import BaseModel, ValidationError
 
@@ -41,6 +41,7 @@ from agentrace.models import (
 )
 from agentrace.storage.blobs import sha256_bytes
 from agentrace.storage.home import Store
+from agentrace.storage.ownership import acting_as
 
 
 class _Ownership:
@@ -130,7 +131,7 @@ def apply_batch(store: Store, key: ApiKey, batch: IngestBatch) -> IngestResult:
     hashes: set[str] = set()
     db = store.db
     try:
-        with db.transaction():
+        with acting_as(key.owner_id), db.transaction():
             for record in records:
                 if isinstance(record, Run):
                     ownership.claim(record)
@@ -155,9 +156,9 @@ def apply_batch(store: Store, key: ApiKey, batch: IngestBatch) -> IngestResult:
             received_at = utcnow().isoformat()
             for run_id in touched:
                 db.touch_run_source(run_id, key.key_id, received_at)
-    except sqlite3.IntegrityError as exc:
+    except db.IntegrityError as exc:
         raise ConflictError(f"batch {batch.batch_id} conflicts with stored data: {exc}") from None
-    except OverflowError as exc:  # e.g. an integer too large for SQLite
+    except db.DataError as exc:  # e.g. an integer too large for the database
         raise InvalidRequestError(f"batch {batch.batch_id} has a value out of range: {exc}") from None
 
     return IngestResult(

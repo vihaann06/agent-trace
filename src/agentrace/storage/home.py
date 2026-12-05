@@ -2,7 +2,8 @@
 
 Layout of ``AGENTRACE_HOME`` (default ``~/.agentrace``)::
 
-    agentrace.db     SQLite metadata (runs, events, artifacts, edges, checkpoints)
+    agentrace.db     SQLite metadata (runs, events, artifacts, edges, checkpoints), unless the
+                     metadata is in Postgres (``database_url``: accounts, on Supabase)
     blobs/           content-addressed artifact bytes
     workspaces/      isolated workspaces materialized for forked runs
     demo/            workspaces created by the bundled demo
@@ -34,10 +35,18 @@ class Store:
     blobs: BlobStore
 
     @classmethod
-    def open(cls, home: str | Path | None = None) -> "Store":
+    def open(cls, home: str | Path | None = None, database_url: str | None = None) -> "Store":
+        """``database_url``: a ``postgresql://`` URL to keep metadata in Postgres instead of SQLite.
+        File contents (blobs) and forked workspaces stay under ``home`` either way."""
         root = resolve_home(home)
         root.mkdir(parents=True, exist_ok=True)
-        return cls(home=root, db=Database(root / "agentrace.db"), blobs=BlobStore(root / "blobs"))
+        if database_url:
+            from agentrace.storage.postgres import PostgresDatabase
+
+            db: Database = PostgresDatabase(database_url)
+        else:
+            db = Database(root / "agentrace.db")
+        return cls(home=root, db=db, blobs=BlobStore(root / "blobs"))
 
     @property
     def workspaces_dir(self) -> Path:

@@ -16,6 +16,14 @@ Two families of write methods exist:
   arrives late cannot undo a newer one, and never moves an event to another run.
 
 ``transaction()`` groups writes so they commit (or roll back) together.
+
+Accounts: runs, agents and API keys have an ``owner_id`` (a Supabase Auth user id, or NULL
+without accounts). New runs get the owner in context (``storage.ownership``) or their parent's.
+Methods that list take ``owner_id``: None means every owner (no accounts), anything else filters.
+
+``PostgresDatabase`` (``storage.postgres``) is the same class over Supabase Postgres: every
+statement goes through ``_exec``, which it translates, and the few dialect differences are
+the ``_ORDER`` / ``_decode_json`` / ``_with_seq`` hooks.
 """
 
 from __future__ import annotations
@@ -25,10 +33,12 @@ import sqlite3
 import threading
 from contextlib import contextmanager
 from pathlib import Path
+from datetime import datetime
 from typing import Any, Iterable, Iterator, TypeVar
 
 from pydantic import BaseModel
 
+from agentrace.storage.ownership import current_owner
 from agentrace.models import (
     ApiKey,
     ArtifactVersion,
@@ -49,6 +59,7 @@ T = TypeVar("T", bound=BaseModel)
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS runs (
     run_id TEXT PRIMARY KEY,
+    owner_id TEXT,
     project_id TEXT NOT NULL,
     task TEXT NOT NULL,
     status TEXT NOT NULL,
@@ -128,6 +139,7 @@ CREATE TABLE IF NOT EXISTS run_controls (
 CREATE INDEX IF NOT EXISTS idx_controls_run ON run_controls(run_id, delivered_at);
 CREATE TABLE IF NOT EXISTS api_keys (
     key_id TEXT PRIMARY KEY,
+    owner_id TEXT,
     project_id TEXT NOT NULL,
     name TEXT NOT NULL,
     secret_hash TEXT NOT NULL,
@@ -137,6 +149,7 @@ CREATE TABLE IF NOT EXISTS api_keys (
 );
 CREATE TABLE IF NOT EXISTS agents (
     agent_id TEXT PRIMARY KEY,
+    owner_id TEXT,
     name TEXT NOT NULL,
     project_id TEXT NOT NULL UNIQUE,
     description TEXT NOT NULL,
@@ -172,9 +185,20 @@ CREATE TABLE IF NOT EXISTS run_sources (
 """
 
 _JSON_COLUMNS = {"inputs", "outputs", "metadata", "agent_state", "workspace_manifest"}
+# Added after the first release: databases created before then get them on open.
+_ADDED_COLUMNS = [("runs", "owner_id", "TEXT"), ("api_keys", "owner_id", "TEXT"), ("agents", "owner_id", "TEXT")]
+_INDEXES_AFTER_COLUMNS = """
+CREATE INDEX IF NOT EXISTS idx_runs_owner ON runs(owner_id, project_id, started_at);
+CREATE INDEX IF NOT EXISTS idx_runs_parent ON runs(parent_run_id);
+"""
 
 
 class Database:
+    # Column that orders rows by insertion where the table has no sequence of its own.
+    _ORDER = "rowid"
+    IntegrityError: type[Exception] | tuple[type[Exception], ...] = sqlite3.IntegrityError
+    DataError: type[Exception] | tuple[type[Exception], ...] = OverflowError  # e.g. an integer too large
+
     def __init__(self, path: str | Path):
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -187,13 +211,40 @@ class Database:
             self._conn.execute("PRAGMA synchronous=NORMAL")
             self._conn.execute("PRAGMA foreign_keys=ON")
             self._conn.executescript(SCHEMA)
+            for table, column, kind in _ADDED_COLUMNS:
+                existing = {r["name"] for r in self._conn.execute(f"PRAGMA table_info({table})")}
+                if column not in existing:
+                    self._conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
+            self._conn.executescript(_INDEXES_AFTER_COLUMNS)
             self._conn.commit()
+
+    @property
+    def description(self) -> str:
+        return f"SQLite at {self.path}"
 
     def close(self) -> None:
         with self._lock:
             self._conn.close()
 
     # ------------------------------------------------------------------ helpers
+
+    def _exec(self, sql: str, params: Any = ()) -> Any:
+        """Run one statement (``?`` or ``:name`` placeholders) and return the cursor. Callers hold the lock."""
+        return self._conn.execute(sql, params)
+
+    def _decode_json(self, value: Any) -> Any:
+        return json.loads(value) if value is not None else None
+
+    @staticmethod
+    def _ts(value: Any) -> datetime | None:
+        if value is None or isinstance(value, datetime):
+            return value
+        return datetime.fromisoformat(value)
+
+    def _with_seq(self, table: str, row: dict[str, Any]) -> dict[str, Any]:
+        """Give an insertion-ordered row its ``seq`` (Postgres assigns it itself)."""
+        row["seq"] = self._exec(f"SELECT COALESCE(MAX(seq), 0) + 1 AS n FROM {table}").fetchone()["n"]
+        return row
 
     @staticmethod
     def _to_row(model: BaseModel) -> dict[str, Any]:
@@ -202,13 +253,12 @@ class Database:
             row[key] = json.dumps(row[key])
         return row
 
-    @staticmethod
-    def _from_row(cls: type[T], row: sqlite3.Row | None) -> T | None:
+    def _from_row(self, cls: type[T], row: Any) -> T | None:
         if row is None:
             return None
         data = {k: row[k] for k in row.keys() if k in cls.model_fields}
         for key in _JSON_COLUMNS & data.keys():
-            data[key] = json.loads(data[key]) if data[key] is not None else None
+            data[key] = self._decode_json(data[key])
         return cls.model_validate(data)
 
     @contextmanager
@@ -234,64 +284,77 @@ class Database:
         if self._tx_depth == 0:
             self._conn.commit()
 
+    def _write(self, sql: str, params: Any = ()) -> Any:
+        """Run one write statement and commit it (unless inside ``transaction()``)."""
+        with self._lock:
+            cur = self._exec(sql, params)
+            self._commit()
+        return cur
+
     def _insert(self, table: str, row: dict[str, Any]) -> None:
         cols = ", ".join(row)
         params = ", ".join(f":{c}" for c in row)
-        with self._lock:
-            self._conn.execute(f"INSERT INTO {table} ({cols}) VALUES ({params})", row)
-            self._commit()
+        self._write(f"INSERT INTO {table} ({cols}) VALUES ({params})", row)
 
     def _insert_if_absent(self, table: str, key: str, row: dict[str, Any]) -> bool:
         """Insert unless a row with the same primary key exists. Returns True if inserted."""
         cols = ", ".join(row)
         params = ", ".join(f":{c}" for c in row)
-        with self._lock:
-            cur = self._conn.execute(
-                f"INSERT INTO {table} ({cols}) VALUES ({params}) ON CONFLICT({key}) DO NOTHING", row
-            )
-            self._commit()
+        cur = self._write(f"INSERT INTO {table} ({cols}) VALUES ({params}) ON CONFLICT({key}) DO NOTHING", row)
         return cur.rowcount == 1
 
     def _upsert_status_row(self, table: str, key: str, row: dict[str, Any]) -> None:
         """Insert or replace a row that has a ``status`` column, never reverting a finished
-        row to ``running`` and never moving a row to another run (see module docstring)."""
+        row to ``running`` and never moving a row to another run (see module docstring).
+        An owner, once set, is kept."""
         cols = ", ".join(row)
         params = ", ".join(f":{c}" for c in row)
-        assignments = ", ".join(f"{c} = excluded.{c}" for c in row if c != key)
+        assignments = ", ".join(
+            f"{c} = COALESCE({table}.{c}, excluded.{c})" if c == "owner_id" else f"{c} = excluded.{c}"
+            for c in row if c != key
+        )
         same_run = f" AND {table}.run_id = excluded.run_id" if key != "run_id" else ""
-        with self._lock:
-            self._conn.execute(
-                f"INSERT INTO {table} ({cols}) VALUES ({params}) "
-                f"ON CONFLICT({key}) DO UPDATE SET {assignments} "
-                f"WHERE NOT ({table}.status != 'running' AND excluded.status = 'running'){same_run}",
-                row,
-            )
-            self._commit()
+        self._write(
+            f"INSERT INTO {table} ({cols}) VALUES ({params}) "
+            f"ON CONFLICT({key}) DO UPDATE SET {assignments} "
+            f"WHERE NOT ({table}.status != 'running' AND excluded.status = 'running'){same_run}",
+            row,
+        )
 
     def _update(self, table: str, key: str, key_value: str, fields: dict[str, Any]) -> None:
         if not fields:
             return
         assignments = ", ".join(f"{c} = :{c}" for c in fields)
-        with self._lock:
-            cur = self._conn.execute(
-                f"UPDATE {table} SET {assignments} WHERE {key} = :__key",
-                {**fields, "__key": key_value},
-            )
-            self._commit()
+        cur = self._write(f"UPDATE {table} SET {assignments} WHERE {key} = :__key", {**fields, "__key": key_value})
         if cur.rowcount != 1:
             raise KeyError(f"{table}: no row with {key}={key_value}")
 
-    def _query(self, sql: str, params: Iterable[Any] = ()) -> list[sqlite3.Row]:
+    def _query(self, sql: str, params: Iterable[Any] = ()) -> list[Any]:
         with self._lock:
-            return self._conn.execute(sql, tuple(params)).fetchall()
+            return self._exec(sql, tuple(params)).fetchall()
 
     def _query_models(self, cls: type[T], sql: str, params: Iterable[Any] = ()) -> list[T]:
         return [self._from_row(cls, r) for r in self._query(sql, params)]  # type: ignore[misc]
 
+    @staticmethod
+    def _where(clauses: list[tuple[str, Any]]) -> tuple[str, list[Any]]:
+        """``WHERE a = ? AND ...`` for the clauses whose value is not None."""
+        used = [(sql, v) for sql, v in clauses if v is not None]
+        return (f"WHERE {' AND '.join(sql for sql, _ in used)}" if used else ""), [v for _, v in used]
+
     # --------------------------------------------------------------------- runs
 
+    def _run_row(self, run: Run) -> dict[str, Any]:
+        """The row for a new run: the owner in context, or else its parent's."""
+        row = self._to_row(run)
+        owner = current_owner()
+        if owner is None and run.parent_run_id:
+            owner = self.run_owner(run.parent_run_id)
+        row["owner_id"] = owner
+        return row
+
     def insert_run(self, run: Run) -> None:
-        self._insert("runs", self._to_row(run))
+        self._insert("runs", self._run_row(run))
 
     def save_run(self, run: Run) -> None:
         row = self._to_row(run)
@@ -300,16 +363,18 @@ class Database:
 
     def write_run(self, run: Run) -> None:
         """Idempotent insert-or-replace (see module docstring)."""
-        self._upsert_status_row("runs", "run_id", self._to_row(run))
+        self._upsert_status_row("runs", "run_id", self._run_row(run))
 
     def get_run(self, run_id: str) -> Run | None:
         rows = self._query("SELECT * FROM runs WHERE run_id = ?", (run_id,))
         return self._from_row(Run, rows[0] if rows else None)
 
+    def run_owner(self, run_id: str) -> str | None:
+        rows = self._query("SELECT owner_id FROM runs WHERE run_id = ?", (run_id,))
+        return str(rows[0]["owner_id"]) if rows and rows[0]["owner_id"] is not None else None
+
     def child_run_ids(self, run_id: str) -> list[str]:
-        with self._lock:
-            rows = self._conn.execute("SELECT run_id FROM runs WHERE parent_run_id = ? ORDER BY started_at",
-                                      (run_id,)).fetchall()
+        rows = self._query("SELECT run_id FROM runs WHERE parent_run_id = ? ORDER BY started_at", (run_id,))
         return [r["run_id"] for r in rows]
 
     def delete_runs(self, run_ids: list[str]) -> None:
@@ -320,43 +385,41 @@ class Database:
         marks = ", ".join("?" for _ in run_ids)
         with self.transaction():
             for table in ("edges", "run_controls", "checkpoints", "events", "artifact_versions", "run_sources"):
-                self._conn.execute(f"DELETE FROM {table} WHERE run_id IN ({marks})", run_ids)
-            self._conn.execute(f"DELETE FROM fork_jobs WHERE run_id IN ({marks}) OR parent_run_id IN ({marks})",
-                               run_ids + run_ids)
-            self._conn.execute(f"DELETE FROM runs WHERE run_id IN ({marks})", run_ids)
+                self._exec(f"DELETE FROM {table} WHERE run_id IN ({marks})", run_ids)
+            self._exec(f"DELETE FROM fork_jobs WHERE run_id IN ({marks}) OR parent_run_id IN ({marks})",
+                       run_ids + run_ids)
+            self._exec(f"DELETE FROM runs WHERE run_id IN ({marks})", run_ids)
 
     def referenced_content_hashes(self) -> set[str]:
         """Every blob hash still in use: file versions and checkpoint manifests."""
-        with self._lock:
-            hashes = {r[0] for r in self._conn.execute(
-                "SELECT DISTINCT content_hash FROM artifact_versions WHERE content_hash IS NOT NULL")}
-            manifests = [r[0] for r in self._conn.execute("SELECT workspace_manifest FROM checkpoints")]
-        for m in manifests:
-            for entry in (json.loads(m) or {}).get("entries", {}).values():
+        rows = self._query("SELECT DISTINCT content_hash FROM artifact_versions WHERE content_hash IS NOT NULL")
+        hashes = {r["content_hash"] for r in rows}
+        for r in self._query("SELECT workspace_manifest FROM checkpoints"):
+            for entry in (self._decode_json(r["workspace_manifest"]) or {}).get("entries", {}).values():
                 if entry.get("content_hash"):
                     hashes.add(entry["content_hash"])
         return hashes
 
-    def list_runs(self, project_id: str | None = None) -> list[Run]:
-        if project_id:
-            return self._query_models(
-                Run, "SELECT * FROM runs WHERE project_id = ? ORDER BY started_at", (project_id,)
-            )
-        return self._query_models(Run, "SELECT * FROM runs ORDER BY started_at")
+    def list_runs(self, project_id: str | None = None, owner_id: str | None = None) -> list[Run]:
+        where, params = self._where([("project_id = ?", project_id), ("owner_id = ?", owner_id)])
+        return self._query_models(Run, f"SELECT * FROM runs {where} ORDER BY started_at", params)
 
-    def run_stats(self) -> dict[str, dict[str, int]]:
+    def run_stats(self, owner_id: str | None = None) -> dict[str, dict[str, int]]:
         """Per run: event count, validation count, failed validation count (one query)."""
+        scope, params = ("", []) if owner_id is None else (
+            "WHERE run_id IN (SELECT run_id FROM runs WHERE owner_id = ?)", [owner_id])
         rows = self._query(
             "SELECT run_id, COUNT(*) AS events,"
-            " SUM(event_type = 'validation') AS validations,"
-            " SUM(event_type = 'validation' AND status = 'failed') AS failed_validations"
-            " FROM events GROUP BY run_id"
+            " SUM(CASE WHEN event_type = 'validation' THEN 1 ELSE 0 END) AS validations,"
+            " SUM(CASE WHEN event_type = 'validation' AND status = 'failed' THEN 1 ELSE 0 END) AS failed_validations"
+            f" FROM events {scope} GROUP BY run_id",
+            params,
         )
         return {
             r["run_id"]: {
-                "events": r["events"],
-                "validations": r["validations"] or 0,
-                "failed_validations": r["failed_validations"] or 0,
+                "events": int(r["events"]),
+                "validations": int(r["validations"] or 0),
+                "failed_validations": int(r["failed_validations"] or 0),
             }
             for r in rows
         }
@@ -409,22 +472,14 @@ class Database:
     # -------------------------------------------------------- artifact versions
 
     def insert_artifact_version(self, version: ArtifactVersion) -> None:
-        row = self._to_row(version)
         with self._lock:
-            seq = self._conn.execute(
-                "SELECT COALESCE(MAX(seq), 0) + 1 FROM artifact_versions"
-            ).fetchone()[0]
-            row["seq"] = seq
-            self._insert("artifact_versions", row)
+            self._insert("artifact_versions", self._with_seq("artifact_versions", self._to_row(version)))
 
     def write_artifact_version(self, version: ArtifactVersion) -> None:
         """Idempotent: versions are immutable, so a repeat is ignored (and keeps its order)."""
-        row = self._to_row(version)
         with self._lock:
-            row["seq"] = self._conn.execute(
-                "SELECT COALESCE(MAX(seq), 0) + 1 FROM artifact_versions"
-            ).fetchone()[0]
-            self._insert_if_absent("artifact_versions", "artifact_version_id", row)
+            self._insert_if_absent("artifact_versions", "artifact_version_id",
+                                   self._with_seq("artifact_versions", self._to_row(version)))
 
     def get_artifact_version(self, version_id: str) -> ArtifactVersion | None:
         rows = self._query(
@@ -438,17 +493,8 @@ class Database:
         path: str | None = None,
         produced_by_event_id: str | None = None,
     ) -> list[ArtifactVersion]:
-        clauses, params = [], []
-        if run_id is not None:
-            clauses.append("run_id = ?")
-            params.append(run_id)
-        if path is not None:
-            clauses.append("path = ?")
-            params.append(path)
-        if produced_by_event_id is not None:
-            clauses.append("produced_by_event_id = ?")
-            params.append(produced_by_event_id)
-        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        where, params = self._where(
+            [("run_id = ?", run_id), ("path = ?", path), ("produced_by_event_id = ?", produced_by_event_id)])
         return self._query_models(
             ArtifactVersion, f"SELECT * FROM artifact_versions {where} ORDER BY seq", params
         )
@@ -468,7 +514,7 @@ class Database:
             return []
         marks = ", ".join("?" for _ in ids)
         return self._query_models(
-            Edge, f"SELECT * FROM edges WHERE run_id IN ({marks}) ORDER BY rowid", ids
+            Edge, f"SELECT * FROM edges WHERE run_id IN ({marks}) ORDER BY {self._ORDER}", ids
         )
 
     # -------------------------------------------------------------- checkpoints
@@ -510,7 +556,7 @@ class Database:
         if kind is not None:
             sql += " AND kind = ?"
             params.append(kind.value)
-        return self._query_models(RunControl, sql + " ORDER BY created_at, rowid", params)
+        return self._query_models(RunControl, sql + f" ORDER BY created_at, {self._ORDER}", params)
 
     def mark_control_delivered(self, control_id: str, delivered_at: str, event_id: str | None) -> None:
         self._update(
@@ -532,9 +578,12 @@ class Database:
         rows = self._query("SELECT * FROM api_keys WHERE key_id = ?", (key_id,))
         return self._from_row(ApiKey, rows[0] if rows else None)
 
-    def list_api_keys(self, include_revoked: bool = False) -> list[ApiKey]:
-        where = "" if include_revoked else "WHERE revoked_at IS NULL"
-        return self._query_models(ApiKey, f"SELECT * FROM api_keys {where} ORDER BY created_at")
+    def list_api_keys(self, include_revoked: bool = False, owner_id: str | None = None,
+                      project_id: str | None = None) -> list[ApiKey]:
+        where, params = self._where([("owner_id = ?", owner_id), ("project_id = ?", project_id)])
+        if not include_revoked:
+            where = f"{where} AND revoked_at IS NULL" if where else "WHERE revoked_at IS NULL"
+        return self._query_models(ApiKey, f"SELECT * FROM api_keys {where} ORDER BY created_at", params)
 
     def set_api_key_used(self, key_id: str, used_at: str) -> None:
         self._update("api_keys", "key_id", key_id, {"last_used_at": used_at})
@@ -548,18 +597,18 @@ class Database:
         rows = self._query("SELECT * FROM run_sources WHERE run_id = ?", (run_id,))
         return self._from_row(RunSource, rows[0] if rows else None)
 
-    def list_run_sources(self) -> dict[str, RunSource]:
-        return {s.run_id: s for s in self._query_models(RunSource, "SELECT * FROM run_sources")}
+    def list_run_sources(self, owner_id: str | None = None) -> dict[str, RunSource]:
+        scope, params = ("", []) if owner_id is None else (
+            "WHERE run_id IN (SELECT run_id FROM runs WHERE owner_id = ?)", [owner_id])
+        return {s.run_id: s for s in self._query_models(RunSource, f"SELECT * FROM run_sources {scope}", params)}
 
     def touch_run_source(self, run_id: str, key_id: str, received_at: str) -> None:
         """Record that ``key_id`` sent data for ``run_id`` (the first key to do so is kept)."""
-        with self._lock:
-            self._conn.execute(
-                "INSERT INTO run_sources (run_id, key_id, first_received_at, last_received_at) "
-                "VALUES (?, ?, ?, ?) ON CONFLICT(run_id) DO UPDATE SET last_received_at = excluded.last_received_at",
-                (run_id, key_id, received_at, received_at),
-            )
-            self._commit()
+        self._write(
+            "INSERT INTO run_sources (run_id, key_id, first_received_at, last_received_at) "
+            "VALUES (?, ?, ?, ?) ON CONFLICT(run_id) DO UPDATE SET last_received_at = excluded.last_received_at",
+            (run_id, key_id, received_at, received_at),
+        )
 
     # ------------------------------------------------------------------- agents
 
@@ -574,15 +623,16 @@ class Database:
         rows = self._query("SELECT * FROM agents WHERE project_id = ?", (project_id,))
         return self._from_row(Agent, rows[0] if rows else None)
 
-    def list_agents(self) -> list[Agent]:
-        return self._query_models(Agent, "SELECT * FROM agents ORDER BY created_at")
+    def list_agents(self, owner_id: str | None = None) -> list[Agent]:
+        where, params = self._where([("owner_id = ?", owner_id)])
+        return self._query_models(Agent, f"SELECT * FROM agents {where} ORDER BY created_at", params)
 
     def delete_project_records(self, project_id: str) -> None:
         """Delete a project's agent, API keys, fork jobs and worker heartbeat (not its runs: see
         ``delete_runs``, which must run first since run_sources reference the keys)."""
         with self.transaction():
             for table in ("fork_jobs", "worker_heartbeats", "api_keys", "agents"):
-                self._conn.execute(f"DELETE FROM {table} WHERE project_id = ?", (project_id,))
+                self._exec(f"DELETE FROM {table} WHERE project_id = ?", (project_id,))
 
     def project_exists(self, project_id: str) -> bool:
         """True if any agent, run or API key already uses this project id."""
@@ -597,6 +647,12 @@ class Database:
             "JOIN api_keys k ON rs.key_id = k.key_id WHERE av.content_hash = ? AND k.project_id = ? LIMIT 1",
             (content_hash, project_id)))
 
+    # ------------------------------------------------------------------ accounts
+
+    def get_profile(self, user_id: str) -> dict[str, Any] | None:
+        """The account's profile (``email``, ``display_name``), where accounts are stored (Postgres)."""
+        return None
+
     # ---------------------------------------------------------------- fork jobs
 
     def insert_fork_job(self, job: ForkJob) -> None:
@@ -607,10 +663,8 @@ class Database:
         return self._from_row(ForkJob, rows[0] if rows else None)
 
     def list_fork_jobs(self, project_id: str | None = None) -> list[ForkJob]:
-        if project_id is None:
-            return self._query_models(ForkJob, "SELECT * FROM fork_jobs ORDER BY created_at")
-        return self._query_models(ForkJob, "SELECT * FROM fork_jobs WHERE project_id = ? ORDER BY created_at",
-                                  (project_id,))
+        where, params = self._where([("project_id = ?", project_id)])
+        return self._query_models(ForkJob, f"SELECT * FROM fork_jobs {where} ORDER BY created_at", params)
 
     def claim_fork_job(self, project_id: str, worker: str, claimed_at: str) -> ForkJob | None:
         """Atomically take the oldest queued job of a project for ``worker``."""
@@ -632,13 +686,11 @@ class Database:
     # ---------------------------------------------------------- worker liveness
 
     def touch_worker(self, project_id: str, worker: str, seen_at: str) -> None:
-        with self._lock:
-            self._conn.execute(
-                "INSERT INTO worker_heartbeats (project_id, worker, last_seen_at) VALUES (?, ?, ?) "
-                "ON CONFLICT(project_id) DO UPDATE SET worker = excluded.worker, last_seen_at = excluded.last_seen_at",
-                (project_id, worker, seen_at))
-            self._commit()
+        self._write(
+            "INSERT INTO worker_heartbeats (project_id, worker, last_seen_at) VALUES (?, ?, ?) "
+            "ON CONFLICT(project_id) DO UPDATE SET worker = excluded.worker, last_seen_at = excluded.last_seen_at",
+            (project_id, worker, seen_at))
 
-    def worker_heartbeat(self, project_id: str) -> tuple[str, str] | None:
+    def worker_heartbeat(self, project_id: str) -> tuple[str, datetime] | None:
         rows = self._query("SELECT worker, last_seen_at FROM worker_heartbeats WHERE project_id = ?", (project_id,))
-        return (rows[0]["worker"], rows[0]["last_seen_at"]) if rows else None
+        return (rows[0]["worker"], self._ts(rows[0]["last_seen_at"])) if rows else None

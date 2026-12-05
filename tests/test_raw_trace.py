@@ -125,6 +125,7 @@ def test_graph_condition_is_unchanged(store, failed_and_fork):
         LLMDebugger(DebugToolbox(store), condition="nope")
 
 
+@pytest.mark.sqlite_only
 def test_cli_raw_trace(store, failed_and_fork, capsys):
     run_id = failed_and_fork[0]
     assert main(["--home", str(store.home), "raw-trace", run_id]) == 0

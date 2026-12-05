@@ -241,6 +241,7 @@ class ApiKey(_Model):
     project_id: str
     name: str
     secret_hash: str
+    owner_id: str | None = None  # the account the key belongs to (None without accounts)
     created_at: datetime
     last_used_at: datetime | None = None
     revoked_at: datetime | None = None
@@ -263,6 +264,7 @@ class Agent(_Model):
     project_id: str
     description: str = ""
     created_at: datetime
+    owner_id: str | None = None  # the account the agent belongs to (None without accounts)
 
 
 class ForkJobStatus(str, Enum):

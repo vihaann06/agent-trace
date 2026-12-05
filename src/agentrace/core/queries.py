@@ -229,15 +229,16 @@ class TraceQueries:
             raise NotFoundError(f"run not found: {run_id}")
         return run
 
-    def list_runs(self, project_id: str | None = None) -> list[Run]:
-        return self.db.list_runs(project_id)
+    def list_runs(self, project_id: str | None = None, owner_id: str | None = None) -> list[Run]:
+        """Runs (all, or one project's), of one account if ``owner_id`` is given."""
+        return self.db.list_runs(project_id, owner_id=owner_id)
 
-    def _remote_sources(self) -> dict[str, RemoteSource]:
-        names = {k.key_id: k.name for k in self.db.list_api_keys(include_revoked=True)}
+    def _remote_sources(self, owner_id: str | None = None) -> dict[str, RemoteSource]:
+        names = {k.key_id: k.name for k in self.db.list_api_keys(include_revoked=True, owner_id=owner_id)}
         return {
             run_id: RemoteSource(key_id=s.key_id, key_name=names.get(s.key_id, s.key_id),
                                  first_received_at=s.first_received_at, last_received_at=s.last_received_at)
-            for run_id, s in self.db.list_run_sources().items()
+            for run_id, s in self.db.list_run_sources(owner_id).items()
         }
 
     def get_remote_source(self, run_id: str) -> RemoteSource | None:
@@ -248,13 +249,13 @@ class TraceQueries:
         return RemoteSource(key_id=source.key_id, key_name=key.name if key else source.key_id,
                             first_received_at=source.first_received_at, last_received_at=source.last_received_at)
 
-    def list_run_items(self, project_id: str | None = None) -> list[RunListItem]:
-        """Runs (all, or one project's) with their event count, validation outcome, queued controls
-        and remote source."""
-        stats = self.db.run_stats()
-        sources = self._remote_sources()
+    def list_run_items(self, project_id: str | None = None, owner_id: str | None = None) -> list[RunListItem]:
+        """Runs (all, or one project's; of one account if ``owner_id`` is given) with their event count,
+        validation outcome, queued controls and remote source."""
+        stats = self.db.run_stats(owner_id)
+        sources = self._remote_sources(owner_id)
         items = []
-        for run in self.db.list_runs(project_id):
+        for run in self.db.list_runs(project_id, owner_id=owner_id):
             s = stats.get(run.run_id, {"events": 0, "validations": 0, "failed_validations": 0})
             validation = None
             if s["validations"]:
@@ -290,13 +291,9 @@ class TraceQueries:
     def _related_run_ids(self, run_id: str) -> list[str]:
         """The run, its ancestors (forks restore from them) and its descendants (forks of it)."""
         ids = [r.run_id for r in self.db.run_lineage(run_id)]
-        children: dict[str, list[str]] = {}
-        for r in self.db.list_runs():
-            if r.parent_run_id:
-                children.setdefault(r.parent_run_id, []).append(r.run_id)
         stack = [run_id]
         while stack:
-            for child in children.get(stack.pop(), []):
+            for child in self.db.child_run_ids(stack.pop()):
                 if child not in ids:
                     ids.append(child)
                     stack.append(child)
@@ -601,6 +598,6 @@ class TraceQueries:
             artifact_version_count=len(versions),
             final_artifacts=[v for v in latest.values() if v.content_hash is not None],
             checkpoint_count=len(self.db.list_checkpoints(run_id)),
-            child_run_ids=[r.run_id for r in self.db.list_runs() if r.parent_run_id == run_id],
+            child_run_ids=self.db.child_run_ids(run_id),
             remote=self.get_remote_source(run_id),
         )

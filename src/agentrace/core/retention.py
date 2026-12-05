@@ -62,8 +62,10 @@ def delete_run_files(store: Store, run_ids: list[str]) -> None:
             shutil.rmtree(workspace, ignore_errors=True)
 
 
-def gc_blobs(store: Store, min_age_s: float = 3600) -> Reclaimed:
-    used = store.db.referenced_content_hashes()
+def gc_blobs(store: Store, min_age_s: float = 3600, also_used: set[str] | None = None) -> Reclaimed:
+    """``also_used``: hashes other databases that share this blob store still need (the server's
+    Postgres database, when the blobs are also used by runs recorded locally)."""
+    used = store.db.referenced_content_hashes() | (also_used or set())
     cutoff = time.time() - min_age_s
     count = freed = 0
     for h in store.blobs.all_hashes():

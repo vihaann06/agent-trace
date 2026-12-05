@@ -69,7 +69,7 @@ def _unique_project(store: Store, base: str) -> str:
 
 
 def _active_key(store: Store, project_id: str) -> ApiKey | None:
-    keys = [k for k in store.db.list_api_keys() if k.project_id == project_id]
+    keys = store.db.list_api_keys(project_id=project_id)
     return keys[-1] if keys else None
 
 
@@ -77,12 +77,12 @@ def worker_status(store: Store, project_id: str) -> WorkerStatus:
     beat = store.db.worker_heartbeat(project_id)
     if beat is None:
         return WorkerStatus(online=False)
-    worker, seen = beat[0], datetime.fromisoformat(beat[1])
+    worker, seen = beat
     return WorkerStatus(online=utcnow() - seen <= timedelta(seconds=WORKER_ONLINE_S), worker=worker, last_seen_at=seen)
 
 
 def summarize(store: Store, agent: Agent) -> AgentSummary:
-    runs = store.db.list_runs(agent.project_id)
+    runs = store.db.list_runs(agent.project_id, owner_id=agent.owner_id)
     live = sum(1 for r in runs if r.status is RunStatus.RUNNING)
     return AgentSummary(
         agent=agent,
@@ -95,7 +95,8 @@ def summarize(store: Store, agent: Agent) -> AgentSummary:
     )
 
 
-def create_agent(store: Store, name: str, description: str = "") -> CreatedAgent:
+def create_agent(store: Store, name: str, description: str = "", owner_id: str | None = None) -> CreatedAgent:
+    """``owner_id``: the account creating it (None without accounts)."""
     name, description = name.strip(), description.strip()
     if not name:
         raise InvalidRequestError("give the agent a name")
@@ -103,10 +104,10 @@ def create_agent(store: Store, name: str, description: str = "") -> CreatedAgent
         raise InvalidRequestError(f"name is limited to {MAX_NAME_CHARS} characters, "
                                   f"description to {MAX_DESCRIPTION_CHARS}")
     agent = Agent(agent_id=new_id("agt"), name=name, project_id=_unique_project(store, slugify(name)),
-                  description=description, created_at=utcnow())
+                  description=description, created_at=utcnow(), owner_id=owner_id)
     with store.db.transaction():
         store.db.insert_agent(agent)
-        key: CreatedKey = create_key(store, agent.project_id, name)
+        key: CreatedKey = create_key(store, agent.project_id, name, owner_id=owner_id)
     return CreatedAgent(summary=summarize(store, agent), api_key=key.secret)
 
 
@@ -117,18 +118,18 @@ def get_agent(store: Store, agent_id: str) -> Agent:
     return agent
 
 
-def list_agents(store: Store) -> list[AgentSummary]:
-    return [summarize(store, a) for a in store.db.list_agents()]
+def list_agents(store: Store, owner_id: str | None = None) -> list[AgentSummary]:
+    """The account's agents (every agent if ``owner_id`` is None: no accounts)."""
+    return [summarize(store, a) for a in store.db.list_agents(owner_id)]
 
 
 def regenerate_key(store: Store, agent_id: str) -> CreatedAgent:
     """Revoke the agent's keys and issue a new one (shown once)."""
     agent = get_agent(store, agent_id)
     with store.db.transaction():
-        for key in store.db.list_api_keys():
-            if key.project_id == agent.project_id:
-                revoke_key(store, key.key_id)
-        created = create_key(store, agent.project_id, agent.name)
+        for key in store.db.list_api_keys(project_id=agent.project_id):
+            revoke_key(store, key.key_id)
+        created = create_key(store, agent.project_id, agent.name, owner_id=agent.owner_id)
     return CreatedAgent(summary=summarize(store, agent), api_key=created.secret)
 
 
@@ -147,10 +148,9 @@ def delete_agent(store: Store, agent_id: str) -> DeletedAgent:
 
     agent = get_agent(store, agent_id)
     project = agent.project_id
-    for key in store.db.list_api_keys():
-        if key.project_id == project:
-            revoke_key(store, key.key_id)
-    doomed, todo = [], [r.run_id for r in store.db.list_runs(project)]
+    for key in store.db.list_api_keys(project_id=project):
+        revoke_key(store, key.key_id)
+    doomed, todo = [], [r.run_id for r in store.db.list_runs(project, owner_id=agent.owner_id)]
     while todo:  # the project's runs, and forks of them (wherever they were recorded)
         run_id = todo.pop()
         if run_id not in doomed:

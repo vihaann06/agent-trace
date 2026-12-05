@@ -23,7 +23,9 @@ There is one core and several thin interfaces. The REST routes, the dashboard (t
 | Module | Responsibility |
 |---|---|
 | `models.py` | Pydantic records and enums shared by everything |
-| `storage/database.py` | SQLite tables `runs`, `events`, `artifact_versions`, `edges`, `checkpoints`; JSON columns; one commit per write |
+| `storage/database.py` | SQLite tables `runs`, `events`, `artifact_versions`, `edges`, `checkpoints`; JSON columns; one commit per write; `owner_id` on runs, agents, keys |
+| `storage/postgres.py` | The same `Database` API over Supabase Postgres (schema in `supabase/migrations/`), for accounts |
+| `storage/ownership.py` | The account new runs belong to, carried as context (`acting_as`) |
 | `storage/blobs.py` | Immutable, deduplicated, atomically written blobs keyed by SHA-256 |
 | `core/artifacts.py` | Workspace scan (hash every regular file), ignore rules, safe path resolution, manifest diff |
 | `sdk/tracer.py` | Event lifecycle, workspace reconciliation, read/write attribution, context edges, subagents, checkpoints |
@@ -35,6 +37,7 @@ There is one core and several thin interfaces. The REST routes, the dashboard (t
 | `core/checkpoints.py` | Rebuild a manifest byte-for-byte into an empty directory; verify |
 | `core/replay.py` | Adapter registry; fork = restore workspace + restore agent state + new child run + `resume(instruction)` |
 | `server/` | Dashboard API (REST + SSE over the above), the separate ingest API, and `serve` (both listeners in one process) |
+| `server/auth.py`, `server/access.py` | Accounts: Supabase session verification, and per-route checks that ids belong to the signed-in user ([`accounts.md`](accounts.md)) |
 | `debugger/` | Tool specs, size-capped dispatcher with cost logging, scripted and LLM debuggers |
 
 ## Data model

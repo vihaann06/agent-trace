@@ -69,12 +69,25 @@ def cmd_runs(args: argparse.Namespace) -> int:
     return 0
 
 
+def _server_env() -> None:
+    """The server reads its settings (accounts, database, LLM keys) from a .env in the working directory too."""
+    from pathlib import Path
+
+    from agentrace.envfile import load_dotenv
+
+    load_dotenv(Path.cwd() / ".env")
+
+
 def cmd_serve(args: argparse.Namespace) -> int:
+    import os
+
     from agentrace.server.serve import Listener, ServeError, resolve_host, serve
 
+    _server_env()
     try:
         ingest = Listener(resolve_host(args.ingest_host), args.ingest_port) if args.ingest_host else None
-        serve(Listener(args.host, args.port), ingest, home=args.home)
+        serve(Listener(args.host, args.port), ingest, home=args.home,
+              database_url=os.environ.get("AGENTRACE_DATABASE_URL") or None)
     except ServeError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
@@ -185,10 +198,50 @@ def cmd_delete_run(args: argparse.Namespace) -> int:
 
 
 def cmd_gc(args: argparse.Namespace) -> int:
+    import os
+
     from agentrace.core.retention import gc_blobs
 
-    r = gc_blobs(Store.open(args.home), min_age_s=args.min_age_hours * 3600)
+    _server_env()
+    also_used: set[str] = set()
+    if os.environ.get("AGENTRACE_DATABASE_URL"):  # the server's runs share these file snapshots
+        from agentrace.storage.postgres import PostgresDatabase
+
+        also_used = PostgresDatabase(os.environ["AGENTRACE_DATABASE_URL"]).referenced_content_hashes()
+    r = gc_blobs(Store.open(args.home), min_age_s=args.min_age_hours * 3600, also_used=also_used)
     print(f"removed {r.blobs} unused file snapshot(s), {r.bytes / 1e6:.1f} MB")
+    return 0
+
+
+def cmd_import_local(args: argparse.Namespace) -> int:
+    """Copy the local SQLite database into Postgres (AGENTRACE_DATABASE_URL), owned by one account."""
+    import os
+
+    from agentrace.storage.import_local import ImportConflict, import_local
+    from agentrace.storage.postgres import PostgresDatabase
+
+    _server_env()
+    url = os.environ.get("AGENTRACE_DATABASE_URL")
+    if not url:
+        print("error: set AGENTRACE_DATABASE_URL (in the environment or .env) to the Supabase Postgres URL",
+              file=sys.stderr)
+        return 1
+    src = Store.open(args.home)
+    dst = PostgresDatabase(url)
+    user_id = dst.user_id_for_email(args.user)
+    if user_id is None:
+        print(f"error: no account with the email {args.user!r}; sign up in the dashboard first", file=sys.stderr)
+        return 1
+    try:
+        report = import_local(src.db, dst, user_id)
+    except ImportConflict as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    print(f"Imported {src.db.path} into {dst.description} for {args.user}:")
+    for table, n in report.copied.items():
+        skipped = report.skipped[table]
+        print(f"  {table:<18} {n:>7} copied" + (f", {skipped} already there" if skipped else ""))
+    print(f"File contents stay in {src.blobs.root}; serve with the same AGENTRACE_HOME to read them.")
     return 0
 
 
@@ -267,6 +320,11 @@ def build_parser() -> argparse.ArgumentParser:
     raw.add_argument("--json", action="store_true", help="structured JSON instead of one line per event")
     raw.add_argument("--diffs", action="store_true", help="add each event's workspace file diffs (raw_diffs condition)")
     raw.set_defaults(func=cmd_raw_trace)
+
+    imp = sub.add_parser("import-local", help="copy this machine's runs and agents into your account's "
+                                              "Postgres database (AGENTRACE_DATABASE_URL)")
+    imp.add_argument("--user", required=True, help="the email of the account to own them")
+    imp.set_defaults(func=cmd_import_local)
 
     diag = sub.add_parser("diagnose", help="diagnose a failed run with the debugging agent")
     diag.add_argument("run_id")

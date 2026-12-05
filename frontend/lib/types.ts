@@ -239,7 +239,9 @@ export interface ForkResult {
 
 export interface Me {
   name: string;
-  mode: string;
+  mode: "single-user" | "accounts";
+  user_id: string | null;
+  email: string | null;
 }
 
 export interface Agent {
@@ -248,6 +250,7 @@ export interface Agent {
   project_id: string;
   description: string;
   created_at: string;
+  owner_id: string | null;
 }
 
 export interface ApiKeyInfo {

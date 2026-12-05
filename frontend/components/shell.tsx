@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api";
+import { useAuth } from "./AuthProvider";
 import type { Me } from "@/lib/types";
 
 export const HEADER_H = 48;
@@ -57,14 +58,15 @@ export function Breadcrumbs({ crumbs }: { crumbs: Crumb[] }) {
   );
 }
 
-/** The signed-in user. Single-user for now: accounts come later. */
+/** The signed-in user (with accounts), or the machine's user (single-user mode). */
 export function UserMenu() {
+  const { enabled: accounts, session, signOut } = useAuth();
   const [me, setMe] = useState<Me | null>(null);
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     api.me().then(setMe).catch(() => {});
-  }, []);
+  }, [session?.user.id]);
   useEffect(() => {
     if (!open) return;
     const close = (e: MouseEvent) => {
@@ -89,10 +91,27 @@ export function UserMenu() {
       {open && (
         <div className="absolute right-0 top-8 z-30 w-60 rounded-md border border-zinc-200 bg-white p-3 text-[12px] shadow-lg">
           <div className="font-medium">{name}</div>
-          <div className="mt-0.5 text-zinc-500">Signed in on this machine</div>
-          <div className="mt-2 rounded bg-zinc-50 px-2 py-1.5 text-[11px] leading-snug text-zinc-500">
-            Single-user mode: everyone who can open this dashboard is you. Accounts are coming.
-          </div>
+          {accounts ? (
+            <>
+              <div className="mt-0.5 truncate text-zinc-500">{me?.email ?? session?.user.email}</div>
+              <button
+                onClick={() => {
+                  setOpen(false);
+                  signOut();
+                }}
+                className="mt-2.5 w-full rounded border border-zinc-200 px-2 py-1 text-left text-[12px] text-zinc-700 hover:bg-zinc-50"
+              >
+                Sign out
+              </button>
+            </>
+          ) : (
+            <>
+              <div className="mt-0.5 text-zinc-500">Signed in on this machine</div>
+              <div className="mt-2 rounded bg-zinc-50 px-2 py-1.5 text-[11px] leading-snug text-zinc-500">
+                Single-user mode: everyone who can open this dashboard is you.
+              </div>
+            </>
+          )}
         </div>
       )}
     </div>

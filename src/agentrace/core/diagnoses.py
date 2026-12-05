@@ -23,6 +23,7 @@ from pydantic import BaseModel
 
 from agentrace.core.errors import InvalidRequestError, NotFoundError
 from agentrace.models import RunStatus, utcnow
+from agentrace.envfile import load_dotenv
 from agentrace.storage.home import Store
 
 ClientFactory = Callable[[], Any]
@@ -67,17 +68,8 @@ def get(store: Store, run_id: str) -> DiagnosisJob | None:
     return DiagnosisJob.model_validate_json(path.read_text()) if path.is_file() else None
 
 
-def _load_dotenv(path: Path) -> None:
-    if path.is_file():
-        for line in path.read_text().splitlines():
-            key, sep, value = line.strip().partition("=")
-            key = key.strip().removeprefix("export ").strip()
-            if sep and key and not key.startswith("#") and value.strip() and not os.environ.get(key):
-                os.environ[key] = value.strip().strip("'\"")
-
-
 def default_client() -> Any:
-    _load_dotenv(Path.cwd() / ".env")
+    load_dotenv(Path.cwd() / ".env")
     if os.environ.get("ANTHROPIC_API_KEY"):
         return None  # LLMDebugger creates its own Anthropic client
     if os.environ.get("OPENROUTER_API_KEY"):

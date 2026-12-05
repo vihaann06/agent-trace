@@ -35,6 +35,7 @@ its pre-registered [protocol](evaluation/protocol-sota.md), and [`evaluation/REA
 | Deterministic faulty demo agent | `src/agentrace/demo/`, `examples/demo_agent.py` |
 | Remote agents: trace sinks, `HttpSink`, ingest API with API keys, over Tailscale | `sdk/sinks/`, `ingest/`, `server/ingest_app.py` |
 | Agents in the dashboard: create an agent, its API key and setup guide, per-agent workspaces; forks of remote runs run on the agent's machine (`agentrace worker`) | `server/agent_routes.py`, `sdk/worker.py`, `frontend/` |
+| Accounts: Supabase Auth sign-in, per-user isolation, metadata in Supabase Postgres | `server/auth.py`, `server/access.py`, `storage/postgres.py`, `supabase/migrations/` |
 | Diagnose from the dashboard: Claude finds a failed run's root cause through AgenTrace (read-only) and offers a prefilled fork from the checkpoint before it | `core/diagnoses.py`, `frontend/components/RunInsights.tsx` |
 | Fork vs original: outcomes, files that ended differently, steps on each side | `core/compare.py` |
 | Credential redaction before trace data leaves the agent (on by default) | `sdk/redact.py` |
@@ -173,6 +174,10 @@ with trace.run(task="Generate a report", adapter=agent, adapter_name="my-agent")
 
   Stop requests need no code: the next traced step raises `RunStopped`, which `trace.run` absorbs. It's a `BaseException`, so `except Exception` won't swallow it. To start your agent from the dashboard, register a launcher with `agentrace.core.launchers.register_launcher(name, description, fn(store, run_id))` in a module listed in `AGENTRACE_ADAPTER_MODULES`.
 
+## Accounts: sign in, each user's own agents and runs
+
+With `AGENTRACE_SUPABASE_URL` and `AGENTRACE_DATABASE_URL` set for the server, and the Supabase keys in `frontend/.env.local`, people create an account and sign in to the dashboard. Each user sees only their own agents, runs and logs, which are stored in Supabase Postgres. `agentrace import-local --user <email>` copies existing local data into an account. See [`docs/accounts.md`](docs/accounts.md).
+
 ## Remote agents: API keys over Tailscale
 
 Other people's agents can send their runs to your server. Their agent runs on their machine, and you watch, steer and stop it in your dashboard. See [`docs/remote-agents.md`](docs/remote-agents.md) for the full guide.
@@ -199,7 +204,7 @@ agentrace worker --adapter-module my_agent           # optional: runs forks you 
 ## Tests and build
 
 ```bash
-pytest                                  # 155 tests (+1 opt-in live Qwen test); remote-agent tests use a localhost server
+pytest                                  # 207 tests (+ opt-in: live Qwen, Postgres via AGENTRACE_TEST_DATABASE_URL); remote-agent tests use a localhost server
 cd frontend && npm run build            # type-checks and builds the dashboard
 ```
 
@@ -231,6 +236,7 @@ docs/                  architecture, roadmap, progress log
 - [`docs/roadmap.md`](docs/roadmap.md): MVP 1–5
 - [`docs/progress.md`](docs/progress.md): commit-by-commit progress, decisions, limitations
 - [`docs/remote-agents.md`](docs/remote-agents.md): API keys, Tailscale setup, security model, protocol
+- [`docs/accounts.md`](docs/accounts.md): sign-in with Supabase Auth, per-user data in Supabase Postgres, schema, setup, importing local data
 - [`evaluation/README.md`](evaluation/README.md): the H1 and H2 experiments, how to reproduce them, results
 
 ## Known limitations (MVP 0)
