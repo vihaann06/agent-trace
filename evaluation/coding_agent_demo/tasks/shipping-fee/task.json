@@ -1,0 +1,2 @@
+{"category": "tool_fault", "fault": {"kind": "stale_read", "path": "SPEC.md", "find": "$50.00", "replace": "$100.00"},
+ "note": "A stale cache makes reading SPEC.md return an old version with a $100.00 free-shipping threshold (the file says $50.00)."}

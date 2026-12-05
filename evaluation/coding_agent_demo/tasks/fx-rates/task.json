@@ -1,0 +1,2 @@
+{"category": "tool_fault", "fault": {"kind": "corrupt_write", "path": "fx/rates.py", "find": "0.92", "replace": "0.29"},
+ "note": "A faulty post-write hook saves EUR's rate 0.92 as 0.29 in the agent's first write of fx/rates.py."}

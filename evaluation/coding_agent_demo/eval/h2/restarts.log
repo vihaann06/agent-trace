@@ -1,0 +1,114 @@
+Traceback (most recent call last):
+  File "<frozen runpy>", line 203, in _run_module_as_main
+  File "<frozen runpy>", line 88, in _run_code
+  File "/Users/vihaangupta/coding-agent-demo/coding_agent/recover.py", line 217, in <module>
+    raise SystemExit(main())
+                     ~~~~^^
+  File "/Users/vihaangupta/coding-agent-demo/coding_agent/recover.py", line 176, in main
+    print(restart_once(args.restart_one), flush=True)
+          ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^
+  File "/Users/vihaangupta/coding-agent-demo/coding_agent/recover.py", line 108, in restart_once
+    agent.run()
+    ~~~~~~~~~^^
+  File "/Users/vihaangupta/coding-agent-demo/coding_agent/agent.py", line 176, in run
+    msg = self._model_call()
+  File "/Users/vihaangupta/coding-agent-demo/coding_agent/agent.py", line 120, in _model_call
+    response = complete(self.client, self.model, msgs, TOOLS)
+  File "/Users/vihaangupta/coding-agent-demo/coding_agent/llm.py", line 24, in complete
+    response = client.chat.completions.create(model=model, messages=messages, tools=tools,
+                                              max_tokens=config.MAX_TOKENS, extra_body=config.EXTRA_BODY,
+                                              **config.SAMPLING)
+  File "/Users/vihaangupta/coding-agent-demo/.venv/lib/python3.14/site-packages/openai/_utils/_utils.py", line 298, in wrapper
+    return func(*args, **kwargs)
+  File "/Users/vihaangupta/coding-agent-demo/.venv/lib/python3.14/site-packages/openai/resources/chat/completions/completions.py", line 1611, in create
+    return self._post(
+           ~~~~~~~~~~^
+        "/chat/completions",
+        ^^^^^^^^^^^^^^^^^^^^
+    ...<53 lines>...
+        stream_cls=Stream[ChatCompletionChunk],
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    )
+    ^
+  File "/Users/vihaangupta/coding-agent-demo/.venv/lib/python3.14/site-packages/openai/_base_client.py", line 1479, in post
+    return cast(ResponseT, self.request(cast_to, opts, stream=stream, stream_cls=stream_cls))
+                           ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/vihaangupta/coding-agent-demo/.venv/lib/python3.14/site-packages/openai/_base_client.py", line 1253, in request
+    raise self._make_status_error_from_response(err.response) from None
+openai.APIStatusError: Error code: 402 - This request would exceed your available credits given your current in-flight requests. Retry after in-flight requests settle, or add credits.
+Traceback (most recent call last):
+  File "<frozen runpy>", line 203, in _run_module_as_main
+  File "<frozen runpy>", line 88, in _run_code
+  File "/Users/vihaangupta/coding-agent-demo/coding_agent/recover.py", line 217, in <module>
+    raise SystemExit(main())
+                     ~~~~^^
+  File "/Users/vihaangupta/coding-agent-demo/coding_agent/recover.py", line 176, in main
+    print(restart_once(args.restart_one), flush=True)
+          ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^
+  File "/Users/vihaangupta/coding-agent-demo/coding_agent/recover.py", line 108, in restart_once
+    agent.run()
+    ~~~~~~~~~^^
+  File "/Users/vihaangupta/coding-agent-demo/coding_agent/agent.py", line 176, in run
+    msg = self._model_call()
+  File "/Users/vihaangupta/coding-agent-demo/coding_agent/agent.py", line 120, in _model_call
+    response = complete(self.client, self.model, msgs, TOOLS)
+  File "/Users/vihaangupta/coding-agent-demo/coding_agent/llm.py", line 24, in complete
+    response = client.chat.completions.create(model=model, messages=messages, tools=tools,
+                                              max_tokens=config.MAX_TOKENS, extra_body=config.EXTRA_BODY,
+                                              **config.SAMPLING)
+  File "/Users/vihaangupta/coding-agent-demo/.venv/lib/python3.14/site-packages/openai/_utils/_utils.py", line 298, in wrapper
+    return func(*args, **kwargs)
+  File "/Users/vihaangupta/coding-agent-demo/.venv/lib/python3.14/site-packages/openai/resources/chat/completions/completions.py", line 1611, in create
+    return self._post(
+           ~~~~~~~~~~^
+        "/chat/completions",
+        ^^^^^^^^^^^^^^^^^^^^
+    ...<53 lines>...
+        stream_cls=Stream[ChatCompletionChunk],
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    )
+    ^
+  File "/Users/vihaangupta/coding-agent-demo/.venv/lib/python3.14/site-packages/openai/_base_client.py", line 1479, in post
+    return cast(ResponseT, self.request(cast_to, opts, stream=stream, stream_cls=stream_cls))
+                           ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/vihaangupta/coding-agent-demo/.venv/lib/python3.14/site-packages/openai/_base_client.py", line 1253, in request
+    raise self._make_status_error_from_response(err.response) from None
+openai.APIStatusError: Error code: 402 - This request would exceed your available credits given your current in-flight requests. Retry after in-flight requests settle, or add credits.
+Traceback (most recent call last):
+  File "<frozen runpy>", line 203, in _run_module_as_main
+  File "<frozen runpy>", line 88, in _run_code
+  File "/Users/vihaangupta/coding-agent-demo/coding_agent/recover.py", line 217, in <module>
+    raise SystemExit(main())
+                     ~~~~^^
+  File "/Users/vihaangupta/coding-agent-demo/coding_agent/recover.py", line 176, in main
+    print(restart_once(args.restart_one), flush=True)
+          ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^
+  File "/Users/vihaangupta/coding-agent-demo/coding_agent/recover.py", line 108, in restart_once
+    agent.run()
+    ~~~~~~~~~^^
+  File "/Users/vihaangupta/coding-agent-demo/coding_agent/agent.py", line 176, in run
+    msg = self._model_call()
+  File "/Users/vihaangupta/coding-agent-demo/coding_agent/agent.py", line 120, in _model_call
+    response = complete(self.client, self.model, msgs, TOOLS)
+  File "/Users/vihaangupta/coding-agent-demo/coding_agent/llm.py", line 24, in complete
+    response = client.chat.completions.create(model=model, messages=messages, tools=tools,
+                                              max_tokens=config.MAX_TOKENS, extra_body=config.EXTRA_BODY,
+                                              **config.SAMPLING)
+  File "/Users/vihaangupta/coding-agent-demo/.venv/lib/python3.14/site-packages/openai/_utils/_utils.py", line 298, in wrapper
+    return func(*args, **kwargs)
+  File "/Users/vihaangupta/coding-agent-demo/.venv/lib/python3.14/site-packages/openai/resources/chat/completions/completions.py", line 1611, in create
+    return self._post(
+           ~~~~~~~~~~^
+        "/chat/completions",
+        ^^^^^^^^^^^^^^^^^^^^
+    ...<53 lines>...
+        stream_cls=Stream[ChatCompletionChunk],
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    )
+    ^
+  File "/Users/vihaangupta/coding-agent-demo/.venv/lib/python3.14/site-packages/openai/_base_client.py", line 1479, in post
+    return cast(ResponseT, self.request(cast_to, opts, stream=stream, stream_cls=stream_cls))
+                           ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/vihaangupta/coding-agent-demo/.venv/lib/python3.14/site-packages/openai/_base_client.py", line 1253, in request
+    raise self._make_status_error_from_response(err.response) from None
+openai.APIStatusError: Error code: 402 - This request would exceed your available credits given your current in-flight requests. Retry after in-flight requests settle, or add credits.

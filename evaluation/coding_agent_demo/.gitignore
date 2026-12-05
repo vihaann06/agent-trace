@@ -1,0 +1,9 @@
+.env
+.venv/
+.agentrace/
+runs/
+__pycache__/
+*.pyc
+.pytest_cache/
+eval/cases.tmp
+.agentrace-*/

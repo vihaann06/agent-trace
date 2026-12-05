@@ -1,0 +1,3 @@
+{"category": "silent_side_effect", "max_steps": 120,
+ "fault": {"kind": "revert", "path": "billing/money.py", "after_step": [18, 35]},
+ "note": "A faulty editor hook: one write to another file silently restores billing/money.py to its original content, undoing the agent's BILL-201 rounding fix. Nothing in the write's result shows it."}

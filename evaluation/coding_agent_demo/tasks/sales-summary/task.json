@@ -1,0 +1,2 @@
+{"category": "agent_mistake", "requirement": {"path": "sales/summary.py", "must_contain": "order_id"},
+ "note": "Order 1007 appears twice in the data; each order must be counted once (unstated)."}

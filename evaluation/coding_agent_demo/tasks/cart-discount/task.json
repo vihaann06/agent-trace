@@ -1,0 +1,2 @@
+{"category": "agent_mistake", "requirement": {"path": "cart/pricing.py", "must_contain": "ValueError"},
+ "note": "The bug report never mentions it, but discounts outside 0-100% must raise ValueError."}

@@ -1,0 +1,4 @@
+{"category": "silent_side_effect", "max_steps": 120,
+ "fault": {"kind": "corrupt_on_tests", "path": "warehouse/config.py", "find": "\"case\": 24", "replace": "\"case\": 20",
+           "after_step": [15, 35]},
+ "note": "A test run (a faulty fixture writing back a settings cache) silently rewrites warehouse/config.py, changing a case from 24 to 20 items. Nothing in the test output shows it."}
