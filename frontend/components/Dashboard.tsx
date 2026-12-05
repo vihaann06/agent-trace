@@ -243,6 +243,7 @@ export default function Dashboard({
   const backToTimeline = useCallback(() => {
     setSelected(null);
     setOverviewOpen(false);
+    setSlice(null);
   }, []);
   const inspectorOpen = !!selected || overviewOpen;
 
@@ -256,7 +257,7 @@ export default function Dashboard({
     else showOverview();
   }, [overviewOpen, selected, backToTimeline, showOverview]);
 
-  // Esc steps back: inspector -> timeline, then clears a highlighted slice.
+  // Esc steps back: closes the inspector (and its highlighted slice), or clears a slice left on its own.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -448,6 +449,7 @@ export default function Dashboard({
               live={live}
               highlight={highlight}
               onSelect={setSelected}
+              onPaneClick={backToTimeline}
               origin={
                 current.summary.run.parent_run_id ? (
                   <ForkOrigin run={current.summary.run} onNavigate={navigate} onOpenRun={selectRun} />

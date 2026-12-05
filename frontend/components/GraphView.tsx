@@ -136,6 +136,7 @@ interface Props {
   highlight: Highlight | null;
   onSelect: (id: string) => void;
   origin?: React.ReactNode; // a fork: where it came from (ForkOrigin), pinned top left
+  onPaneClick?: () => void; // a click on empty canvas: clear the selection and any highlighted slice
 }
 
 // --- layout ---------------------------------------------------------------------------------
@@ -295,7 +296,7 @@ function Popover({
   );
 }
 
-function GraphInner({ graph, selectedId, inspectorOpen = false, aspect = 1.6, live = false, highlight, onSelect, origin }: Props) {
+function GraphInner({ graph, selectedId, inspectorOpen = false, aspect = 1.6, live = false, highlight, onSelect, origin, onPaneClick }: Props) {
   const [showModel, setShowModel] = useState(true);
   // Loop-convention edges (model -> tool -> next model) are inferred, not observed, and wrap
   // across rows; the stacking already shows which model call led to which tool, so they are opt-in.
@@ -437,6 +438,7 @@ function GraphInner({ graph, selectedId, inspectorOpen = false, aspect = 1.6, li
         edges={edges}
         nodeTypes={nodeTypes}
         onNodeClick={(_, n) => onSelect(n.id)}
+        onPaneClick={onPaneClick}
         onNodesChange={onNodesChange}
         onMoveStart={(event) => {
           if (event && live) setFollowing(false); // a user gesture, not a programmatic fit
