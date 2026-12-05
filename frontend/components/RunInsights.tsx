@@ -12,10 +12,26 @@ type Navigate = (nodeId: string, runId?: string) => void;
 export type SuggestFork = (checkpoint: CheckpointSummary, instruction: string) => void;
 
 const CONFIDENCE: Record<string, string> = {
-  high: "border-emerald-300 bg-emerald-50 text-emerald-800",
-  medium: "border-amber-300 bg-amber-50 text-amber-800",
-  low: "border-zinc-300 bg-zinc-50 text-zinc-700",
+  high: "bg-emerald-50 text-emerald-700 ring-emerald-600/15",
+  medium: "bg-amber-50 text-amber-800 ring-amber-600/20",
+  low: "bg-zinc-100 text-zinc-600 ring-zinc-500/15",
 };
+
+/** A long explanation, a few lines at a time: the full text is one click away. */
+function Explanation({ text }: { text: string }) {
+  const [open, setOpen] = useState(false);
+  const long = text.length > 320;
+  return (
+    <div className="mt-2.5">
+      <p className={`whitespace-pre-wrap leading-relaxed text-zinc-600 ${open || !long ? "" : "line-clamp-4"}`}>{text}</p>
+      {long && (
+        <button type="button" className="mt-1 text-[11.5px] font-medium text-zinc-500 hover:text-zinc-900" onClick={() => setOpen((o) => !o)}>
+          {open ? "Show less" : "Read the full explanation"}
+        </button>
+      )}
+    </div>
+  );
+}
 
 function eventLabel(id: string, events: Map<string, TraceEvent>): string {
   const e = events.get(id);
@@ -113,27 +129,27 @@ export function DiagnosisSection({
         <div className="text-[12px]">
           <button
             onClick={() => onNavigate(job.root_cause_event_id!)}
-            className="w-full rounded border border-red-200 bg-red-50 p-2 text-left hover:bg-red-100"
+            className="w-full rounded-lg border border-red-200/80 bg-red-50/70 px-3 py-2.5 text-left transition-colors hover:bg-red-50"
           >
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[10.5px] font-semibold uppercase tracking-wider text-red-500">Root cause</span>
+              <span className="text-[11.5px] font-medium text-red-600">Root cause</span>
               {job.confidence && (
-                <span className={`rounded border px-1.5 text-[10.5px] ${CONFIDENCE[job.confidence]}`}>
+                <span className={`rounded-full px-2 py-0.5 text-[10.5px] font-medium ring-1 ring-inset ${CONFIDENCE[job.confidence]}`}>
                   {job.confidence} confidence
                 </span>
               )}
             </div>
-            <div className="mt-0.5 font-medium text-red-900">{eventLabel(job.root_cause_event_id, byId)}</div>
+            <div className="mt-0.5 text-[13px] font-semibold text-red-900">{eventLabel(job.root_cause_event_id, byId)}</div>
           </button>
-          <p className="mt-2 whitespace-pre-wrap leading-snug text-zinc-700">{job.explanation}</p>
+          {job.explanation && <Explanation text={job.explanation} />}
           {job.evidence_event_ids.length > 0 && (
-            <div className="mt-2 flex flex-wrap gap-1">
-              <span className="text-[11px] text-zinc-500">Evidence:</span>
+            <div className="mt-2.5 flex flex-wrap items-center gap-1">
+              <span className="mr-0.5 text-[11.5px] text-zinc-400">Evidence</span>
               {job.evidence_event_ids.map((id) => (
                 <button
                   key={id}
                   onClick={() => onNavigate(id)}
-                  className="rounded border border-zinc-200 px-1.5 text-[11px] hover:bg-zinc-100"
+                  className="rounded-md border border-zinc-200 bg-white px-1.5 py-px text-[11px] text-zinc-600 hover:border-zinc-300 hover:text-zinc-900"
                 >
                   {eventLabel(id, byId)}
                 </button>
@@ -141,8 +157,8 @@ export function DiagnosisSection({
             </div>
           )}
           {checkpoint && onSuggestFork && job.suggested_instruction && (
-            <div className="mt-3 rounded border border-indigo-200 bg-indigo-50 p-2">
-              <div className="mb-1 text-indigo-900">
+            <div className="mt-3 rounded-lg border border-indigo-200/70 bg-indigo-50/60 px-3 py-2.5">
+              <div className="mb-2 leading-snug text-indigo-950/80">
                 Recover: fork from the checkpoint before #{checkpoint.sequence_number} {checkpoint.boundary_event_name},
                 with the diagnosis as the instruction. You can edit it before forking.
               </div>
@@ -151,12 +167,12 @@ export function DiagnosisSection({
               </Button>
             </div>
           )}
-          <div className="mt-2 text-[11px] text-zinc-500">
+          <div className="mt-2.5 text-[11px] text-zinc-400">
             {job.model}
             {job.tool_calls != null && ` · ${job.tool_calls} trace queries`}
             {job.cost_usd != null && ` · $${job.cost_usd.toFixed(2)}`}
-            <button className="ml-2 underline" onClick={start}>
-              diagnose again
+            <button className="ml-2 text-zinc-500 underline decoration-zinc-300 hover:text-zinc-900" onClick={start}>
+              Diagnose again
             </button>
           </div>
         </div>
@@ -169,7 +185,7 @@ export function DiagnosisSection({
 function Outcome({ label, o }: { label: string; o: RunComparison["original"] }) {
   const ok = o.passed;
   return (
-    <div className={`rounded border p-2 ${ok ? "border-emerald-200 bg-emerald-50" : "border-red-200 bg-red-50"}`}>
+    <div className={`rounded-lg border px-3 py-2.5 ${ok ? "border-emerald-200/80 bg-emerald-50/60" : "border-red-200/80 bg-red-50/60"}`}>
       <div className="flex items-center justify-between">
         <span className="font-medium">{label}</span>
         <StatusBadge status={ok ? "succeeded" : "failed"} label={ok === null ? o.status : ok ? "passed" : "failed"} />
@@ -234,7 +250,7 @@ export function CompareSection({ runId, onNavigate }: { runId: string; onNavigat
         </div>
         {cmp.files.length === 0 && <div className="text-zinc-500">none: both runs left the same files</div>}
         {cmp.files.map((f) => (
-          <details key={f.path} className="mt-1 rounded border border-zinc-200">
+          <details key={f.path} className="mt-1.5 overflow-hidden rounded-lg border border-zinc-200">
             <summary className="cursor-pointer px-2 py-1">
               <Mono>{f.path}</Mono>{" "}
               <span className="text-[11px] text-zinc-500">

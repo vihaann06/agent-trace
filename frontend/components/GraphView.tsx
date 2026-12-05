@@ -30,15 +30,15 @@ const ART_PITCH = 52;
 const ROW_GAP = 60;
 
 export const EDGE_STYLE: Record<EdgeType, { color: string; dash?: string; width: number; label: string }> = {
-  READ_FROM: { color: "#0284c7", width: 1.6, label: "read from" },
-  WROTE: { color: "#d97706", width: 1.6, label: "wrote" },
-  INVOKED: { color: "#8b5cf6", dash: "4 3", width: 1.1, label: "invoked" },
-  TOOL_RESULT: { color: "#a78bfa", dash: "4 3", width: 1.1, label: "tool result" },
-  STEERED: { color: "#4f46e5", width: 1.6, label: "steered" },
-  SPAWNED: { color: "#4f46e5", width: 1.3, label: "spawned" },
-  RETURNED: { color: "#4f46e5", dash: "2 2", width: 1.3, label: "returned" },
-  RESTORED_FROM: { color: "#0d9488", width: 1.3, label: "restored from" },
-  SEQUENTIAL: { color: "#d4d4d8", dash: "3 4", width: 1, label: "next" },
+  READ_FROM: { color: "#5b8def", width: 1.4, label: "read from" },
+  WROTE: { color: "#e39b3b", width: 1.4, label: "wrote" },
+  INVOKED: { color: "#a78bfa", dash: "4 3", width: 1, label: "invoked" },
+  TOOL_RESULT: { color: "#c4b5fd", dash: "4 3", width: 1, label: "tool result" },
+  STEERED: { color: "#6366f1", width: 1.4, label: "steered" },
+  SPAWNED: { color: "#6366f1", width: 1.2, label: "spawned" },
+  RETURNED: { color: "#6366f1", dash: "2 2", width: 1.2, label: "returned" },
+  RESTORED_FROM: { color: "#14b8a6", width: 1.2, label: "restored from" },
+  SEQUENTIAL: { color: "#e4e4e7", dash: "3 4", width: 1, label: "next" },
 };
 
 // Loop-convention edges toggled under View. STEERED (your message -> the model call it reached)
@@ -49,8 +49,8 @@ type EventData = { event: TraceEvent; selected: boolean; dim: boolean; root: boo
 type ArtifactData = { artifact: ArtifactVersion; selected: boolean; dim: boolean; root: boolean };
 
 function ringClass(selected: boolean, root: boolean) {
-  if (selected) return "ring-2 ring-zinc-900 ring-offset-1";
-  if (root) return "ring-2 ring-amber-400 ring-offset-1";
+  if (selected) return "ring-2 ring-indigo-500/70 ring-offset-2 ring-offset-zinc-50";
+  if (root) return "ring-2 ring-amber-400/80 ring-offset-2 ring-offset-zinc-50";
   return "";
 }
 
@@ -60,20 +60,18 @@ const EventNode = memo(function EventNode({ data }: NodeProps<RFNode<EventData>>
   const e = data.event;
   const failed = e.status === "failed";
   const border = failed
-    ? "border-red-400 bg-red-50"
-    : e.event_type === "model_call"
-      ? "border-violet-200 bg-white"
-      : e.event_type === "user_message"
-        ? "border-indigo-300 bg-indigo-50"
+    ? "border-red-300 bg-red-50/70"
+    : e.event_type === "user_message"
+      ? "border-indigo-200 bg-indigo-50/60"
       : e.event_type === "validation"
-        ? "border-emerald-400 bg-emerald-50"
-        : e.event_type === "tool_call"
-          ? "border-sky-300 bg-white"
-          : "border-zinc-300 bg-zinc-50";
+        ? "border-emerald-300 bg-emerald-50/60"
+        : e.event_type === "agent_start" || e.event_type === "agent_end"
+          ? "border-zinc-200 bg-zinc-50"
+          : "border-zinc-200 bg-white";
   return (
     <div
       style={{ width: NODE_W }}
-      className={`node-in cursor-grab rounded-md border px-2 py-1.5 shadow-sm transition-opacity hover:shadow active:cursor-grabbing ${border} ${ringClass(data.selected, data.root)} ${data.dim ? "opacity-20" : ""}`}
+      className={`node-in cursor-grab rounded-lg border px-2.5 py-1.5 shadow-[0_1px_2px_rgb(0_0_0/0.04)] transition-[opacity,box-shadow] hover:shadow-[0_2px_8px_rgb(0_0_0/0.07)] active:cursor-grabbing ${border} ${ringClass(data.selected, data.root)} ${data.dim ? "opacity-20" : ""}`}
     >
       <Handle type="target" position={Position.Left} id="l" className={handle} />
       <Handle type="source" position={Position.Right} id="r" className={handle} />
@@ -82,12 +80,12 @@ const EventNode = memo(function EventNode({ data }: NodeProps<RFNode<EventData>>
       <Handle type="target" position={Position.Bottom} id="bt" style={{ left: "70%" }} className={handle} />
       <div className="flex items-center gap-1.5">
         <TypePill type={e.event_type} />
-        <span className="font-mono text-[10px] text-zinc-400">#{e.sequence_number}</span>
+        <span className="font-mono text-[10px] tabular-nums text-zinc-300">#{e.sequence_number}</span>
         <span className="ml-auto">
           <StatusDot status={e.status} />
         </span>
       </div>
-      <div className={`mt-0.5 truncate text-[12px] font-medium ${failed ? "text-red-700" : "text-zinc-800"}`}>
+      <div className={`mt-0.5 truncate text-[12.5px] font-medium ${failed ? "text-red-700" : "text-zinc-800"}`}>
         {e.event_type === "user_message" ? String((e.inputs as { text?: string } | null)?.text ?? "message") : e.name}
       </div>
     </div>
@@ -103,15 +101,18 @@ const ArtifactNode = memo(function ArtifactNode({ data }: NodeProps<RFNode<Artif
   return (
     <div
       style={{ width: NODE_W }}
-      className={`node-in cursor-grab rounded-md border border-amber-300 bg-amber-50/70 active:cursor-grabbing px-2 py-1 shadow-sm transition-opacity hover:shadow ${ringClass(data.selected, data.root)} ${data.dim ? "opacity-20" : ""}`}
+      className={`node-in cursor-grab rounded-lg border border-amber-200/80 bg-[#fffbf3] px-2.5 py-1.5 shadow-[0_1px_2px_rgb(0_0_0/0.04)] transition-[opacity,box-shadow] hover:shadow-[0_2px_8px_rgb(0_0_0/0.07)] active:cursor-grabbing ${ringClass(data.selected, data.root)} ${data.dim ? "opacity-20" : ""}`}
     >
       <Handle type="target" position={Position.Top} id="t" style={{ left: "35%" }} className={handle} />
       <Handle type="source" position={Position.Right} id="r" className={handle} />
-      <div className={`truncate font-mono text-[11.5px] font-semibold text-zinc-800 ${deleted ? "line-through" : ""}`}>
-        ▤ {file}
+      <div className={`flex items-center gap-1.5 truncate font-mono text-[11.5px] font-medium text-zinc-800 ${deleted ? "line-through" : ""}`}>
+        <svg aria-hidden="true" viewBox="0 0 16 16" className="h-3 w-3 shrink-0 text-amber-500">
+          <path d="M4 1.75h5.5L13 5.25v9H4z M9.5 1.75v3.5H13" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" />
+        </svg>
+        <span className="truncate">{file}</span>
       </div>
-      <div className="flex justify-between font-mono text-[9.5px] text-zinc-500">
-        <span className="truncate">{dir || "./"}</span>
+      <div className="mt-0.5 flex justify-between text-[10px] text-zinc-400">
+        <span className="truncate font-mono">{dir || "./"}</span>
         <span>{a.change_type}</span>
       </div>
     </div>
@@ -280,17 +281,17 @@ function Popover({
   return (
     <Panel position={position} className="flex flex-col items-end gap-1">
       {position === "bottom-right" && open && (
-        <div className="rounded-md border border-zinc-200 bg-white/95 px-2.5 py-2 text-[11.5px] shadow-sm">{children}</div>
+        <div className="rounded-lg border border-zinc-200 bg-white px-3 py-2.5 text-[12px] text-zinc-700 shadow-[0_4px_16px_rgb(0_0_0/0.06)]">{children}</div>
       )}
       <button
         type="button"
         onClick={() => setOpen((o) => !o)}
-        className={`rounded-md border px-2 py-1 text-[11.5px] shadow-sm ${open ? "border-zinc-400 bg-zinc-100 text-zinc-900" : "border-zinc-200 bg-white/95 text-zinc-600 hover:text-zinc-900"}`}
+        className={`h-7 rounded-md border px-2.5 text-[12px] font-medium shadow-[0_1px_1px_rgb(0_0_0/0.03)] ${open ? "border-zinc-300 bg-zinc-100 text-zinc-900" : "border-zinc-200 bg-white text-zinc-600 hover:text-zinc-900"}`}
       >
         {label}
       </button>
       {position === "top-right" && open && (
-        <div className="rounded-md border border-zinc-200 bg-white/95 px-2.5 py-2 text-[11.5px] shadow-sm">{children}</div>
+        <div className="rounded-lg border border-zinc-200 bg-white px-3 py-2.5 text-[12px] text-zinc-700 shadow-[0_4px_16px_rgb(0_0_0/0.06)]">{children}</div>
       )}
     </Panel>
   );
@@ -451,7 +452,7 @@ function GraphInner({ graph, selectedId, inspectorOpen = false, aspect = 1.6, li
         minZoom={0.15}
         proOptions={{ hideAttribution: true }}
       >
-        <Background gap={18} size={1} color="#e4e4e7" />
+        <Background gap={20} size={1} color="#e7e7ea" />
         <Controls showInteractive={false} position="bottom-left" />
         {(origin || (live && !following)) && (
           <Panel position="top-left" className="flex flex-col items-start gap-1.5">

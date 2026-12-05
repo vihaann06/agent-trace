@@ -59,9 +59,9 @@ export default function ForkOrigin({ run, onNavigate, onOpenRun }: { run: Run; o
   const [open, setOpen] = useState(false);
   if (!run.parent_run_id) return null;
   return (
-    <div className={`${open ? "w-[440px]" : ""} max-w-[60vw] space-y-1.5 rounded-md border border-indigo-200 bg-white/95 px-2.5 py-1.5 text-[12px] shadow-sm`}>
+    <div className={`${open ? "w-[440px]" : ""} max-w-[60vw] space-y-2 rounded-lg border border-zinc-200 bg-white px-3 py-2 text-[12px] text-zinc-600 shadow-[0_2px_10px_rgb(0_0_0/0.06)]`}>
       <div className="flex items-center gap-2 leading-snug">
-        <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[11px] font-medium text-indigo-700">fork</span>
+        <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-medium text-indigo-700 ring-1 ring-inset ring-indigo-600/15">fork</span>
         <span>
           of{" "}
           <button type="button" className="font-mono text-[11.5px] underline" onClick={() => onOpenRun(run.parent_run_id!)}>

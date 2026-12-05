@@ -43,7 +43,7 @@ function WorkerJob({
 
   const status = view?.job.status ?? "queued";
   return (
-    <div className="mt-2 rounded border border-indigo-200 bg-indigo-50/50 p-2 text-[11.5px] leading-snug">
+    <div className="mt-2 rounded-lg border border-indigo-200 bg-indigo-50/50 p-2 text-[11.5px] leading-snug">
       {status === "queued" && (
         <>
           <div className="flex items-center gap-2 font-medium text-indigo-900">
@@ -163,7 +163,7 @@ export default function ForkPanel({
     );
   }
   return (
-    <div className="mt-2 rounded border border-indigo-200 bg-indigo-50/50 p-2">
+    <div className="mt-2 rounded-lg border border-indigo-200 bg-indigo-50/50 p-2">
       <div className="mb-1 text-[11px] text-zinc-600">
         Restores {checkpoint.file_count} workspace files and the agent state from immediately{" "}
         <b>{checkpoint.position}</b> #{checkpoint.sequence_number} {checkpoint.boundary_event_name} into a new isolated
@@ -176,7 +176,7 @@ export default function ForkPanel({
         value={instruction}
         onChange={(e) => setInstruction(e.target.value)}
         placeholder="Revised instruction, e.g. “Deduplicate on order_id, not customer_id.”"
-        className="w-full rounded border border-zinc-300 bg-white p-1.5 text-[12px] focus:border-indigo-400 focus:outline-none"
+        className="w-full rounded-md border border-zinc-200 bg-white p-1.5 text-[12px] focus:border-indigo-400 focus:outline-none"
       />
       {error && <div className="mt-1 text-[11px] text-red-700">{error}</div>}
       <div className="mt-1.5 flex gap-1.5">

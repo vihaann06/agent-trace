@@ -25,9 +25,11 @@ function BackButton({ onBack }: { onBack: () => void }) {
       onClick={onBack}
       title="Back to the timeline (Esc)"
       aria-label="Back to the timeline"
-      className="-ml-1 shrink-0 rounded px-1.5 py-0.5 text-[15px] leading-none text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900"
+      className="-ml-1.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-zinc-400 hover:bg-zinc-100 hover:text-zinc-900"
     >
-      ←
+      <svg aria-hidden="true" viewBox="0 0 16 16" className="h-4 w-4">
+        <path d="M10 3.5L5.5 8l4.5 4.5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
     </button>
   );
 }
@@ -69,7 +71,7 @@ function DiffView({ diff }: { diff: EventDiff | null }) {
   return (
     <div className="space-y-2">
       {diff.changes.map((c) => (
-        <div key={c.after_version_id} className="overflow-hidden rounded border border-zinc-200">
+        <div key={c.after_version_id} className="overflow-hidden rounded-lg border border-zinc-200">
           <div className="flex items-center justify-between bg-zinc-50 px-2 py-1">
             <span className="font-mono text-[11px]">{c.path}</span>
             <span className="text-[10.5px] text-zinc-500">{c.change_type}</span>
@@ -160,7 +162,7 @@ function EventInspector({
 
       {e.event_type === "user_message" && (
         <Section title="Message">
-          <div className="rounded border border-indigo-200 bg-indigo-50 p-2 text-[12.5px] text-indigo-900">
+          <div className="rounded-lg border border-indigo-200/70 bg-indigo-50/60 px-3 py-2 text-[12.5px] text-indigo-950/80">
             {String((e.inputs as { text?: string } | null)?.text ?? "")}
           </div>
           <div className="mt-1 text-[11px] text-zinc-500">Sent while the run was live; delivered to the agent before its next model call.</div>
@@ -169,7 +171,7 @@ function EventInspector({
 
       {e.error && (
         <Section title="Error">
-          <pre className="code max-h-48 overflow-auto rounded border border-red-200 bg-red-50 p-2 text-red-800">{e.error}</pre>
+          <pre className="code max-h-48 overflow-auto rounded-lg border border-red-200 bg-red-50 p-2 text-red-800">{e.error}</pre>
         </Section>
       )}
 
@@ -314,7 +316,7 @@ function ArtifactInspector({
     firstLine = preview(content.text, 70);
     body = (
       <>
-        <pre className="code scroll-thin max-h-80 overflow-auto rounded border border-zinc-200 bg-zinc-50 p-2">{text}</pre>
+        <pre className="code scroll-thin max-h-80 overflow-auto rounded-lg border border-zinc-200 bg-zinc-50 p-2">{text}</pre>
         {content.truncated && <div className="text-[11px] text-zinc-500">truncated preview</div>}
       </>
     );
@@ -439,12 +441,12 @@ function RunOverview({
           </div>
         )}
         {run.parent_run_id && (
-          <div className="mt-2 text-[10.5px] font-semibold uppercase tracking-wider text-zinc-500">Original prompt</div>
+          <div className="mt-3 text-[11.5px] font-medium text-zinc-500">Original prompt</div>
         )}
         <div className="mt-1 text-[12.5px] leading-snug text-zinc-700">{run.task}</div>
         {run.instruction && (
-          <div className="mt-2 rounded border border-indigo-200 bg-indigo-50 p-2 text-[12px] text-indigo-900">
-            <div className="mb-0.5 text-[10.5px] font-semibold uppercase tracking-wider text-indigo-500">Revised instruction</div>
+          <div className="mt-2 rounded-lg border border-indigo-200/70 bg-indigo-50/60 px-3 py-2 text-[12px] text-indigo-950/80">
+            <div className="mb-0.5 text-[11.5px] font-medium text-indigo-600">Revised instruction</div>
             {run.instruction}
           </div>
         )}
@@ -455,8 +457,8 @@ function RunOverview({
           <button
             key={v.event_id}
             onClick={() => onNavigate(v.event_id)}
-            className={`mb-1 w-full rounded border p-2 text-left ${
-              v.status === "failed" ? "border-red-200 bg-red-50 hover:bg-red-100" : "border-emerald-200 bg-emerald-50 hover:bg-emerald-100"
+            className={`mb-1 w-full rounded-lg border p-2 text-left ${
+              v.status === "failed" ? "border-red-200/80 bg-red-50/70 hover:bg-red-50" : "border-emerald-200/80 bg-emerald-50/60 hover:bg-emerald-50"
             }`}
           >
             <div className="flex items-center justify-between">
@@ -598,7 +600,7 @@ export default function Inspector({
       {error && (
         <div className="px-3 pt-3">
           <BackButton onBack={onBack} />
-          <div className="mt-2 rounded border border-red-200 bg-red-50 p-2 text-red-700">{error}</div>
+          <div className="mt-2 rounded-lg border border-red-200 bg-red-50 p-2 text-red-700">{error}</div>
         </div>
       )}
       {!nodeId && summary && (

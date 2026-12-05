@@ -15,11 +15,11 @@ function when(iso: string): string {
 function Outcome({ item }: { item: RunListItem }) {
   const { status } = item.run;
   if (status === "running") return <span title="running" className="inline-block h-2 w-2 animate-pulse rounded-full bg-amber-400" />;
-  if (status === "failed") return <span title="crashed" className="text-[12px] font-bold text-red-600">!</span>;
-  if (status === "stopped") return <span title="stopped" className="inline-block h-2 w-2 rounded-[2px] bg-zinc-400" />;
-  if (item.validation === "failed") return <span title="validation failed" className="text-[12px] font-bold text-red-600">✗</span>;
-  if (item.validation === "passed") return <span title="validation passed" className="text-[12px] font-bold text-emerald-600">✓</span>;
-  return <span title="completed" className="inline-block h-2 w-2 rounded-full border border-zinc-400" />;
+  if (status === "stopped") return <span title="stopped" className="inline-block h-2 w-2 rounded-[2px] bg-zinc-300" />;
+  if (status === "failed" || item.validation === "failed")
+    return <span title={status === "failed" ? "crashed" : "validation failed"} className="inline-block h-2 w-2 rounded-full bg-red-500" />;
+  if (item.validation === "passed") return <span title="validation passed" className="inline-block h-2 w-2 rounded-full bg-emerald-500" />;
+  return <span title="completed" className="inline-block h-2 w-2 rounded-full border border-zinc-300" />;
 }
 
 function RunRow({
@@ -39,20 +39,20 @@ function RunRow({
   return (
     <button
       onClick={() => onSelect(r.run_id)}
-      style={{ paddingLeft: 12 + depth * 14 }}
-      className={`flex w-full items-center gap-2 py-1.5 pr-3 text-left transition-colors ${
-        selected ? "bg-zinc-900 text-white" : "hover:bg-zinc-100"
+      style={{ paddingLeft: 10 + depth * 14 }}
+      className={`mx-1.5 flex w-[calc(100%-12px)] items-center gap-2.5 rounded-md py-1.5 pr-2 text-left transition-colors ${
+        selected ? "bg-zinc-100" : "hover:bg-zinc-50"
       }`}
     >
       <span className="flex w-3 shrink-0 justify-center">
         <Outcome item={item} />
       </span>
       <span className="min-w-0 flex-1">
-        <span className={`block truncate font-mono text-[11.5px] ${selected ? "" : "text-zinc-800"}`}>
-          {depth > 0 && <span className={selected ? "text-zinc-400" : "text-zinc-400"}>↳ fork </span>}
+        <span className={`block truncate font-mono text-[11.5px] ${selected ? "font-medium text-zinc-900" : "text-zinc-700"}`}>
+          {depth > 0 && <span className="font-sans text-zinc-400">↳ fork </span>}
           {shortId(r.run_id)}
         </span>
-        <span className={`block truncate text-[10.5px] ${selected ? "text-zinc-300" : "text-zinc-400"}`}>
+        <span className="block truncate text-[11px] text-zinc-400">
           {when(r.started_at)} · {item.event_count} events
           {r.status === "stopped" && " · stopped"}
           {markRemote && item.remote && <span title={`Sent by a remote agent with the key “${item.remote.key_name}”`}> · remote</span>}
@@ -94,9 +94,9 @@ export default function RunsPanel({
         <button
           onClick={onToggle}
           title="Show runs"
-          className="rounded px-1.5 py-1 text-[13px] text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900"
+          className="flex h-7 w-7 items-center justify-center rounded-md text-zinc-400 hover:bg-zinc-100 hover:text-zinc-900"
         >
-          »
+          <svg aria-hidden="true" viewBox="0 0 16 16" className="h-3.5 w-3.5"><path d="M6 3.5L10.5 8 6 12.5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /></svg>
         </button>
         {live.length > 0 && (
           <span title={`${live.length} live run(s)`} className="flex items-center gap-1 text-[10px] text-amber-600">
@@ -130,14 +130,14 @@ export default function RunsPanel({
 
   return (
     <div className="flex h-full flex-col bg-white">
-      <div className="relative flex h-10 shrink-0 items-center justify-between border-b border-zinc-200 pl-3 pr-1.5">
-        <span className="text-[10.5px] font-semibold uppercase tracking-wider text-zinc-500">Runs</span>
+      <div className="relative flex h-11 shrink-0 items-center justify-between border-b border-zinc-100 pl-4 pr-2">
+        <span className="text-[13px] font-semibold text-zinc-900">Runs</span>
         <div className="flex items-center gap-0.5">
           {canLaunch && (
             <button
               onClick={() => setMenuOpen((o) => !o)}
               disabled={launching || launchers.length === 0}
-              className="rounded border border-zinc-300 bg-white px-2 py-0.5 text-[11.5px] font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-50"
+              className="h-7 rounded-md border border-zinc-200 bg-white px-2.5 text-[12px] font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-50"
             >
               {launching ? "Starting…" : "+ New run"}
             </button>
@@ -145,9 +145,9 @@ export default function RunsPanel({
           <button
             onClick={onToggle}
             title="Hide runs"
-            className="rounded px-1.5 py-0.5 text-[13px] text-zinc-400 hover:bg-zinc-100 hover:text-zinc-900"
+            className="flex h-7 w-7 items-center justify-center rounded-md text-zinc-400 hover:bg-zinc-100 hover:text-zinc-900"
           >
-            «
+            <svg aria-hidden="true" viewBox="0 0 16 16" className="h-3.5 w-3.5"><path d="M10 3.5L5.5 8l4.5 4.5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /></svg>
           </button>
         </div>
         {menuOpen && (
@@ -172,7 +172,7 @@ export default function RunsPanel({
       <div className="scroll-thin flex-1 overflow-y-auto pb-3">
         {live.length > 0 && (
           <>
-            <div className="flex items-center gap-1.5 px-3 pb-1 pt-3 text-[10.5px] font-semibold uppercase tracking-wider text-amber-600">
+            <div className="flex items-center gap-1.5 px-4 pb-1.5 pt-3 text-[11.5px] font-medium text-amber-700">
               <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-amber-400" /> Live now
             </div>
             {live.map((i) => (
@@ -194,7 +194,7 @@ export default function RunsPanel({
         )}
         {projects.map((p) => (
           <div key={p}>
-            <div className="truncate px-3 pb-1 pt-3 text-[10.5px] font-semibold uppercase tracking-wider text-zinc-400">{p}</div>
+            <div className="truncate px-4 pb-1.5 pt-4 text-[11.5px] font-medium text-zinc-400">{p}</div>
             {roots.filter((r) => r.run.project_id === p).flatMap((r) => renderTree(r, 0))}
           </div>
         ))}

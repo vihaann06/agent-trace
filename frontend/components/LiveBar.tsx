@@ -47,9 +47,9 @@ export default function LiveBar({
   };
 
   return (
-    <div className="pointer-events-auto w-[min(640px,calc(100%-32px))] rounded-xl border border-amber-300 bg-white/97 shadow-lg">
-      <div className="flex items-center gap-2 border-b border-amber-100 px-3 py-1.5 text-[12px]">
-        <span className="flex items-center gap-1.5 font-semibold text-amber-700">
+    <div className="pointer-events-auto w-[min(640px,calc(100%-32px))] rounded-xl border border-zinc-200 bg-white shadow-[0_8px_24px_rgb(0_0_0/0.08)]">
+      <div className="flex items-center gap-2 border-b border-zinc-100 px-3.5 py-2 text-[12px]">
+        <span className="flex items-center gap-1.5 font-medium text-amber-700">
           <span className="h-2 w-2 animate-pulse rounded-full bg-amber-400" /> Live
         </span>
         <span className="truncate text-zinc-500">
@@ -68,7 +68,7 @@ export default function LiveBar({
           ■ {stopping ? "Stopping" : "Stop"}
         </button>
       </div>
-      <div className="flex items-center gap-2 px-3 py-2">
+      <div className="flex items-center gap-2 px-3.5 py-2.5">
         <input
           value={text}
           onChange={(e) => setText(e.target.value)}
@@ -80,12 +80,12 @@ export default function LiveBar({
           }}
           disabled={stopping}
           placeholder="Steer the agent… (delivered before its next model call)"
-          className="min-w-0 flex-1 rounded-md border border-zinc-300 px-2 py-1 text-[12.5px] focus:border-amber-400 focus:outline-none disabled:bg-zinc-50"
+          className="h-8 min-w-0 flex-1 rounded-md border border-zinc-200 px-2.5 text-[12.5px] placeholder:text-zinc-400 focus:border-indigo-300 focus:outline-none focus:ring-2 focus:ring-indigo-500/15 disabled:bg-zinc-50"
         />
         <button
           onClick={send}
           disabled={sending || stopping || !text.trim()}
-          className="shrink-0 rounded-md border border-zinc-900 bg-zinc-900 px-2.5 py-1 text-[12px] font-medium text-white hover:bg-zinc-700 disabled:opacity-40"
+          className="h-8 shrink-0 rounded-md bg-zinc-900 px-3 text-[12px] font-medium text-white hover:bg-zinc-800 disabled:opacity-40"
         >
           {sending ? "Sending…" : "Send"}
         </button>
@@ -94,7 +94,7 @@ export default function LiveBar({
         <div className="space-y-1 px-3 pb-2">
           {queued.map((c) => (
             <div key={c.control_id} className="flex items-center gap-1.5 text-[11.5px] text-zinc-600">
-              <span className="rounded bg-indigo-50 px-1 text-[10px] font-semibold text-indigo-600">QUEUED</span>
+              <span className="rounded-full bg-indigo-50 px-1.5 text-[10.5px] font-medium text-indigo-600">queued</span>
               <span className="truncate">{c.text}</span>
             </div>
           ))}
