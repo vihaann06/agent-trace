@@ -10,6 +10,7 @@ import type {
   AgentDetail,
   AgentSummary,
   CreatedAgent,
+  DeletedAgent,
   DiagnosisJob,
   RunComparison,
   ForkJobView,
@@ -72,6 +73,7 @@ export const api = {
   agent: (agentId: string) => request<AgentDetail>(`/agents/${enc(agentId)}`),
   createAgent: (name: string, description: string) =>
     request<CreatedAgent>("/agents", { method: "POST", body: JSON.stringify({ name, description }) }),
+  deleteAgent: (agentId: string) => request<DeletedAgent>(`/agents/${enc(agentId)}`, { method: "DELETE" }),
   regenerateKey: (agentId: string) => request<CreatedAgent>(`/agents/${enc(agentId)}/keys`, { method: "POST" }),
   forkJob: (jobId: string) => request<ForkJobView>(`/fork-jobs/${enc(jobId)}`),
   cancelForkJob: (jobId: string) => request<ForkJobView>(`/fork-jobs/${enc(jobId)}/cancel`, { method: "POST" }),

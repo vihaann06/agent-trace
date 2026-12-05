@@ -143,7 +143,7 @@ export default function AgentsHome() {
         <div className="mx-auto max-w-5xl px-6 py-8">
           <div className="mb-5 flex items-end justify-between">
             <div>
-              <h1 className="text-[20px] font-semibold tracking-tight">Agents</h1>
+              <h1 className="text-[22px] font-semibold tracking-tight text-zinc-900">Agents</h1>
               <p className="text-[12.5px] text-zinc-500">Each agent has its own API key and workspace of runs.</p>
             </div>
             {agents && agents.length > 0 && (

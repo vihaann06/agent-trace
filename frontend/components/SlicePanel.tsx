@@ -55,7 +55,7 @@ export default function SlicePanel({
         </Button>
         {slice && (
         <select
-          className="h-[26px] rounded border border-zinc-300 bg-white px-1 text-[11.5px]"
+          className="h-[26px] rounded-md border border-zinc-200 bg-white px-1 text-[11.5px]"
           value={preset}
           onChange={(e) => onPreset(e.target.value)}
           title={EDGE_PRESETS.find((p) => p.value === preset)?.help}
@@ -75,11 +75,11 @@ export default function SlicePanel({
             · {slice.nodes.length} node{slice.nodes.length === 1 ? "" : "s"} · {slice.edges.length} edge{slice.edges.length === 1 ? "" : "s"}
             {slice.truncated && <span className="ml-1 text-amber-700">(truncated)</span>}
           </div>
-          <div className="scroll-thin max-h-64 overflow-y-auto rounded border border-zinc-200">
+          <div className="scroll-thin max-h-64 overflow-y-auto rounded-lg border border-zinc-200">
             {[...byDepth.entries()].map(([depth, nodes]) => (
               <div key={depth}>
-                <div className="bg-zinc-50 px-2 py-0.5 text-[10px] uppercase tracking-wider text-zinc-400">
-                  {depth === 0 ? "root" : `${depth} hop${depth > 1 ? "s" : ""}`}
+                <div className="bg-zinc-50 px-2.5 py-1 text-[11px] font-medium text-zinc-400">
+                  {depth === 0 ? "Root" : `${depth} hop${depth > 1 ? "s" : ""} away`}
                 </div>
                 {nodes.map((n) => (
                   <button

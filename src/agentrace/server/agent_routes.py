@@ -17,7 +17,7 @@ from pydantic import BaseModel
 
 import agentrace
 from agentrace.core import agents, fork_jobs
-from agentrace.core.agents import AgentSummary, CreatedAgent
+from agentrace.core.agents import AgentSummary, CreatedAgent, DeletedAgent
 from agentrace.models import ForkJob
 
 router = APIRouter()
@@ -115,6 +115,12 @@ def get_agent(request: Request, agent_id: str) -> AgentDetail:
     store = _store(request)
     agent = agents.get_agent(store, agent_id)
     return AgentDetail(summary=agents.summarize(store, agent), setup=_setup(request, agent.project_id))
+
+
+@router.delete("/agents/{agent_id}")
+def delete_agent(request: Request, agent_id: str) -> DeletedAgent:
+    """Delete the agent, its runs (and their forks), fork jobs and API keys. Not undoable."""
+    return agents.delete_agent(_store(request), agent_id)
 
 
 @router.post("/agents/{agent_id}/keys")

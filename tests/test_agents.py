@@ -81,7 +81,7 @@ def test_regenerating_a_key_revokes_the_old_one(dash, store):
 
 def _remote_run(store, tmp_path, project="sales-report-demo"):
     key = create_key(store, project)
-    sink = record_demo(tmp_path)
+    sink = record_demo(tmp_path, project=project)
     for h, data in sink.blobs.items():
         store_blob(store, h, data)
     apply_batch(store, key.key, sink.batches(10_000)[0])
@@ -139,3 +139,45 @@ def test_long_poll_waits_then_gives_up(ingest, store):
     assert ingest.get("/v1/jobs/next", params={"wait": 1}, headers=auth).status_code == 204
     assert time.monotonic() - started >= 0.9
     assert ingest.get("/v1/jobs/next", params={"wait": 999}, headers=auth).status_code == 422
+
+
+def test_deleting_an_agent_removes_everything_it_sent(dash, ingest, store, tmp_path):
+    from agentrace.models import RunStatus
+
+    created = dash.post("/agents", json={"name": "Sales Report Demo"}).json()  # project sales-report-demo
+    agent_id, secret = created["summary"]["agent"]["agent_id"], created["api_key"]
+    sink = record_demo(tmp_path / "a")
+    for h, data in sink.blobs.items():
+        store_blob(store, h, data)
+    apply_batch(store, authenticate(store, secret), sink.batches(10_000)[0])
+    run_id = sink.records[0].data["run_id"]
+    auth = {"Authorization": f"Bearer {secret}", "X-AgenTrace-Worker": "laptop"}
+    assert ingest.get("/v1/jobs/next", params={"wait": 0}, headers=auth).status_code == 204  # worker heartbeat
+    checkpoint = store.db.list_checkpoints(run_id)[0]
+    job = dash.post(f"/checkpoints/{checkpoint.checkpoint_id}/fork", json={}).json()["job_id"]  # a queued fork
+    run = store.db.get_run(run_id)
+    store.db.write_run(run.model_copy(update={"status": RunStatus.RUNNING}))  # still in progress
+
+    other = dash.post("/agents", json={"name": "Other"}).json()
+    _, other_run = _remote_run(store, tmp_path / "b", project="other")
+
+    deleted = dash.delete(f"/agents/{agent_id}").json()
+    assert deleted["project_id"] == "sales-report-demo" and deleted["run_ids"] == [run_id]
+    assert dash.get(f"/agents/{agent_id}").status_code == 404
+    assert [a["agent"]["agent_id"] for a in dash.get("/agents").json()] == [other["summary"]["agent"]["agent_id"]]
+    assert store.db.get_run(run_id) is None and not store.db.list_events(run_id)
+    assert dash.get(f"/fork-jobs/{job}").status_code == 404
+    assert store.db.worker_heartbeat("sales-report-demo") is None
+    assert ingest.get("/v1/jobs/next", params={"wait": 0}, headers=auth).status_code == 401  # its key is dead
+    assert store.db.get_run(other_run) is not None  # other agents keep their runs
+    assert dash.delete(f"/agents/{agent_id}").status_code == 404
+
+
+def test_dashboard_origin_may_delete(dash):
+    """The browser asks first (CORS preflight); DELETE must be allowed for the dashboard's origin."""
+    from agentrace.server.app import DEFAULT_CORS
+
+    origin = DEFAULT_CORS.split(",")[0]
+    for path in ("/agents/agt_x", "/runs/run_x"):
+        r = dash.options(path, headers={"Origin": origin, "Access-Control-Request-Method": "DELETE"})
+        assert r.status_code == 200 and "DELETE" in r.headers["access-control-allow-methods"]

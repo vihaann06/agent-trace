@@ -38,7 +38,7 @@ def create_app(home: str | Path | None = None, store: Store | None = None, inges
     app.add_middleware(
         CORSMiddleware,
         allow_origins=[o.strip() for o in origins if o.strip()],
-        allow_methods=["GET", "POST"],
+        allow_methods=["GET", "POST", "DELETE"],  # DELETE: runs and agents, from the dashboard
         allow_headers=["*"],
     )
 

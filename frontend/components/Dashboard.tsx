@@ -13,6 +13,7 @@ import type {
   RunSummary,
   TraceEvent,
 } from "@/lib/types";
+import ForkOrigin from "./ForkOrigin";
 import ForkPanel from "./ForkPanel";
 import GraphView, { type Highlight } from "./GraphView";
 import Inspector from "./Inspector";
@@ -84,18 +85,18 @@ function GraphHint({
   onClearSlice: () => void;
 }) {
   const pill =
-    "pointer-events-auto flex items-center gap-2 whitespace-nowrap rounded-full border bg-white/95 px-3 py-1 text-[12px] shadow-sm";
+    "pointer-events-auto flex items-center gap-2 whitespace-nowrap rounded-full border bg-white px-3.5 py-1.5 text-[12px] shadow-[0_2px_10px_rgb(0_0_0/0.06)]";
   if (slice) {
     const root = slice.nodes.find((n) => n.node_id === slice.root_id);
     return (
-      <div className={`${pill} border-amber-300`}>
+      <div className={`${pill} border-amber-200`}>
         <span className="text-amber-600">{slice.direction === "upstream" ? "↑" : "↓"}</span>
         <span>
           {slice.direction === "upstream" ? "What led to" : "What was affected by"} <b>{root?.label}</b> ·{" "}
           {slice.nodes.length - 1} node{slice.nodes.length === 2 ? "" : "s"}
         </span>
-        <button className="text-zinc-500 underline hover:text-zinc-900" onClick={onClearSlice}>
-          clear
+        <button className="text-zinc-400 hover:text-zinc-900" onClick={onClearSlice}>
+          Clear
         </button>
       </div>
     );
@@ -103,7 +104,7 @@ function GraphHint({
   if (selected || overviewOpen) return null;
   const failed = data.summary.validations.find((v) => v.status === "failed");
   return (
-    <div className={`${pill} border-zinc-200 text-zinc-600`}>
+    <div className={`${pill} border-zinc-200 text-zinc-500`}>
       <span>Click any step or file to inspect it.</span>
       {failed && (
         <button className="font-medium text-red-700 hover:underline" onClick={() => onOpen(failed.event_id)}>
@@ -242,6 +243,7 @@ export default function Dashboard({
   const backToTimeline = useCallback(() => {
     setSelected(null);
     setOverviewOpen(false);
+    setSlice(null);
   }, []);
   const inspectorOpen = !!selected || overviewOpen;
 
@@ -255,7 +257,7 @@ export default function Dashboard({
     else showOverview();
   }, [overviewOpen, selected, backToTimeline, showOverview]);
 
-  // Esc steps back: inspector -> timeline, then clears a highlighted slice.
+  // Esc steps back: closes the inspector (and its highlighted slice), or clears a slice left on its own.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -447,6 +449,12 @@ export default function Dashboard({
               live={live}
               highlight={highlight}
               onSelect={setSelected}
+              onPaneClick={backToTimeline}
+              origin={
+                current.summary.run.parent_run_id ? (
+                  <ForkOrigin run={current.summary.run} onNavigate={navigate} onOpenRun={selectRun} />
+                ) : undefined
+              }
             />
           )}
           {!runId && itemsLoaded && !error && (

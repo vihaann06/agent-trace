@@ -34,7 +34,7 @@ export default function NewAgentDialog({ onClose }: { onClose: () => void }) {
   };
 
   return (
-    <div className="fixed inset-0 z-40 flex items-start justify-center bg-zinc-900/30 pt-[12vh]" onMouseDown={onClose}>
+    <div className="fixed inset-0 z-40 flex items-start justify-center bg-zinc-900/15 pt-[12vh] backdrop-blur-[2px]" onMouseDown={onClose}>
       <div
         className="w-[460px] max-w-[calc(100vw-32px)] rounded-lg border border-zinc-200 bg-white p-5 shadow-xl"
         onMouseDown={(e) => e.stopPropagation()}
@@ -53,7 +53,7 @@ export default function NewAgentDialog({ onClose }: { onClose: () => void }) {
             onKeyDown={(e) => e.key === "Enter" && create()}
             placeholder="e.g. Support triage bot"
             maxLength={80}
-            className="mt-1 block w-full rounded border border-zinc-300 px-2 py-1.5 text-[13px] font-normal focus:border-indigo-400 focus:outline-none"
+            className="mt-1 block w-full rounded-md border border-zinc-200 px-2.5 py-1.5 text-[13px] font-normal placeholder:text-zinc-400 focus:border-indigo-300 focus:outline-none focus:ring-2 focus:ring-indigo-500/15"
           />
         </label>
         <label className="mt-3 block text-[12px] font-medium text-zinc-700">
@@ -64,7 +64,7 @@ export default function NewAgentDialog({ onClose }: { onClose: () => void }) {
             rows={2}
             maxLength={500}
             placeholder="What does this agent do?"
-            className="mt-1 block w-full rounded border border-zinc-300 px-2 py-1.5 text-[13px] font-normal focus:border-indigo-400 focus:outline-none"
+            className="mt-1 block w-full rounded-md border border-zinc-200 px-2.5 py-1.5 text-[13px] font-normal placeholder:text-zinc-400 focus:border-indigo-300 focus:outline-none focus:ring-2 focus:ring-indigo-500/15"
           />
         </label>
         {error && <div className="mt-2 text-[12px] text-red-700">{error}</div>}

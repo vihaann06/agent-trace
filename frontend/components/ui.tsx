@@ -3,25 +3,29 @@
 import { useCallback, useState } from "react";
 import type { EventStatus, EventType } from "@/lib/types";
 
-export const TYPE_STYLE: Record<EventType, { label: string; cls: string }> = {
-  model_call: { label: "MODEL", cls: "bg-violet-100 text-violet-700 border-violet-200" },
-  tool_call: { label: "TOOL", cls: "bg-sky-100 text-sky-700 border-sky-200" },
-  validation: { label: "CHECK", cls: "bg-emerald-100 text-emerald-700 border-emerald-200" },
-  agent_start: { label: "START", cls: "bg-zinc-100 text-zinc-600 border-zinc-200" },
-  agent_end: { label: "END", cls: "bg-zinc-100 text-zinc-600 border-zinc-200" },
-  user_message: { label: "YOU", cls: "bg-indigo-100 text-indigo-700 border-indigo-200" },
+// One quiet colour per kind of step, shown as a small dot beside a neutral label.
+export const TYPE_STYLE: Record<EventType, { label: string; dot: string }> = {
+  model_call: { label: "Model", dot: "bg-violet-400" },
+  tool_call: { label: "Tool", dot: "bg-sky-500" },
+  validation: { label: "Check", dot: "bg-emerald-500" },
+  agent_start: { label: "Start", dot: "bg-zinc-300" },
+  agent_end: { label: "End", dot: "bg-zinc-300" },
+  user_message: { label: "You", dot: "bg-indigo-500" },
 };
 
 export function TypePill({ type }: { type: EventType }) {
   const s = TYPE_STYLE[type];
   return (
-    <span className={`inline-block rounded border px-1 py-px font-mono text-[9.5px] font-semibold tracking-wide ${s.cls}`}>
+    <span className="inline-flex shrink-0 items-center gap-1 text-[10.5px] font-medium text-zinc-500">
+      <span className={`h-1.5 w-1.5 rounded-full ${s.dot}`} />
       {s.label}
     </span>
   );
 }
 
-export function StatusDot({ status }: { status: EventStatus | string }) {
+/** A dot for steps that need attention (failed, running, stopped); succeeded steps stay quiet unless `always`. */
+export function StatusDot({ status, always = false }: { status: EventStatus | string; always?: boolean }) {
+  if (!always && status === "succeeded") return null;
   const cls =
     status === "failed"
       ? "bg-red-500"
@@ -36,13 +40,17 @@ export function StatusDot({ status }: { status: EventStatus | string }) {
 export function StatusBadge({ status, label }: { status: string; label?: string }) {
   const cls =
     status === "failed"
-      ? "bg-red-50 text-red-700 border-red-200"
+      ? "bg-red-50 text-red-700 ring-red-600/15"
       : status === "running"
-        ? "bg-amber-50 text-amber-700 border-amber-200"
+        ? "bg-amber-50 text-amber-800 ring-amber-600/20"
         : status === "stopped"
-          ? "bg-zinc-100 text-zinc-600 border-zinc-300"
-          : "bg-emerald-50 text-emerald-700 border-emerald-200";
-  return <span className={`rounded border px-1.5 py-0.5 text-[11px] font-medium ${cls}`}>{label ?? status}</span>;
+          ? "bg-zinc-100 text-zinc-600 ring-zinc-500/15"
+          : "bg-emerald-50 text-emerald-700 ring-emerald-600/15";
+  return (
+    <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ring-inset ${cls}`}>
+      {label ?? status}
+    </span>
+  );
 }
 
 // Which collapsible sections the user has opened, remembered across nodes and reloads so that
@@ -102,7 +110,7 @@ export function Section({
   const [open, toggle] = useDisclosure(id ?? title, defaultOpen);
   const isOpen = !collapsible || open;
   return (
-    <section className="border-b border-zinc-100 px-4 py-2.5">
+    <section className="border-b border-zinc-100 px-4 py-3">
       <div className="flex items-center justify-between gap-2">
         {collapsible ? (
           <button
@@ -111,24 +119,24 @@ export function Section({
             aria-expanded={isOpen}
             className="group flex min-w-0 flex-1 items-center gap-1.5 text-left"
           >
-            <span
-              className={`inline-block w-3 text-[9px] text-zinc-400 transition-transform group-hover:text-zinc-700 ${isOpen ? "rotate-90" : ""}`}
+            <svg
+              aria-hidden="true"
+              viewBox="0 0 16 16"
+              className={`h-3 w-3 shrink-0 text-zinc-400 transition-transform group-hover:text-zinc-700 ${isOpen ? "rotate-90" : ""}`}
             >
-              ▶
-            </span>
-            <h3 className="shrink-0 text-[10.5px] font-semibold uppercase tracking-wider text-zinc-500 group-hover:text-zinc-800">
-              {title}
-            </h3>
+              <path d="M6 4l4 4-4 4" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+            <h3 className="shrink-0 text-[12px] font-medium text-zinc-500 group-hover:text-zinc-900">{title}</h3>
             {!isOpen && summary !== undefined && summary !== null && (
               <span className="min-w-0 truncate font-mono text-[11px] text-zinc-400">{summary}</span>
             )}
           </button>
         ) : (
-          <h3 className="text-[10.5px] font-semibold uppercase tracking-wider text-zinc-500">{title}</h3>
+          <h3 className="text-[12px] font-medium text-zinc-500">{title}</h3>
         )}
         {right}
       </div>
-      {isOpen && <div className="mt-1.5">{children}</div>}
+      {isOpen && <div className="mt-2">{children}</div>}
     </section>
   );
 }
@@ -143,7 +151,7 @@ export function preview(value: unknown, max = 80): string {
 export function Json({ value }: { value: unknown }) {
   if (value === null || value === undefined) return <span className="text-zinc-400">—</span>;
   return (
-    <pre className="code scroll-thin max-h-64 overflow-auto rounded border border-zinc-200 bg-zinc-50 p-2">
+    <pre className="code scroll-thin max-h-64 overflow-auto rounded-md border border-zinc-200/80 bg-zinc-50/80 p-2.5 text-zinc-700">
       {typeof value === "string" ? value : JSON.stringify(value, null, 2)}
     </pre>
   );
@@ -177,9 +185,9 @@ export function Button({
   title?: string;
 }) {
   const cls = {
-    default: "border-zinc-300 bg-white text-zinc-700 hover:bg-zinc-50",
-    primary: "border-zinc-900 bg-zinc-900 text-white hover:bg-zinc-700",
-    ghost: "border-transparent bg-transparent text-zinc-600 hover:bg-zinc-100",
+    default: "border-zinc-200 bg-white text-zinc-700 shadow-[0_1px_1px_rgb(0_0_0/0.03)] hover:border-zinc-300 hover:bg-zinc-50",
+    primary: "border-zinc-900 bg-zinc-900 text-white shadow-[0_1px_1px_rgb(0_0_0/0.06)] hover:bg-zinc-800",
+    ghost: "border-transparent bg-transparent text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900",
   }[variant];
   return (
     <button
@@ -187,7 +195,7 @@ export function Button({
       title={title}
       disabled={disabled}
       onClick={onClick}
-      className={`rounded border px-2 py-1 text-[12px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${cls}`}
+      className={`inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-[12px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${cls}`}
     >
       {children}
     </button>

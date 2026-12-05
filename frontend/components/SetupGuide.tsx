@@ -1,6 +1,8 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { api } from "@/lib/api";
 import type { AgentDetail } from "@/lib/types";
 import { CodeBlock, CopyButton } from "./Code";
 import { AgentStatusPill, timeAgo } from "./shell";
@@ -8,7 +10,7 @@ import { AgentStatusPill, timeAgo } from "./shell";
 function Step({ n, title, optional, children }: { n: number; title: string; optional?: boolean; children: React.ReactNode }) {
   return (
     <section className="flex gap-4">
-      <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-zinc-900 text-[11px] font-semibold text-white">
+      <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-zinc-100 text-[11px] font-semibold text-zinc-600 ring-1 ring-inset ring-zinc-200">
         {n}
       </div>
       <div className="min-w-0 flex-1 pb-6">
@@ -44,6 +46,71 @@ function WaitingBanner({ detail }: { detail: AgentDetail }) {
           </>
         )}
       </div>
+    </div>
+  );
+}
+
+/** Delete the agent and everything it sent; asks for the agent's name first. */
+function DeleteAgent({ detail }: { detail: AgentDetail }) {
+  const router = useRouter();
+  const { agent, run_count } = detail.summary;
+  const [open, setOpen] = useState(false);
+  const [typed, setTyped] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const remove = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await api.deleteAgent(agent.agent_id);
+      router.push("/");
+    } catch (e) {
+      setError((e as Error).message);
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="mt-8 rounded-lg border border-red-200 p-3">
+      <div className="font-medium text-red-800">Delete this agent</div>
+      {!open ? (
+        <p className="mt-1 text-zinc-600">
+          Removes {agent.name}, its API key and its {run_count} run{run_count === 1 ? "" : "s"} (with their forks) from
+          this server.{" "}
+          <button className="text-red-700 underline" onClick={() => setOpen(true)}>
+            Delete agent…
+          </button>
+        </p>
+      ) : (
+        <div className="mt-1 space-y-2 text-zinc-700">
+          <p>
+            This permanently deletes {run_count} run{run_count === 1 ? "" : "s"}, their forks, diagnoses and fork jobs,
+            and revokes the API key: an agent still using it is refused from now on. Nothing on the agent&apos;s machine
+            is touched. Type <b>{agent.name}</b> to confirm.
+          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              autoFocus
+              value={typed}
+              onChange={(e) => setTyped(e.target.value)}
+              className="w-56 rounded-md border border-zinc-200 px-2 py-1"
+              aria-label="Agent name"
+            />
+            <button
+              disabled={typed.trim() !== agent.name || busy}
+              onClick={remove}
+              className="rounded-lg border border-red-300 bg-red-50 px-2 py-1 text-red-800 disabled:opacity-40"
+            >
+              {busy ? "Deleting…" : "Delete permanently"}
+            </button>
+            <button className="underline" onClick={() => { setOpen(false); setTyped(""); }}>
+              Cancel
+            </button>
+          </div>
+          {error && <div className="text-red-700">{error}</div>}
+        </div>
+      )}
     </div>
   );
 }
@@ -142,7 +209,7 @@ with trace.run(task="...", adapter=agent, adapter_name="${project}"):
                 <b>Copy this key now.</b> It is shown only once; only a hash of it is stored.
               </div>
               <div className="flex items-center gap-2">
-                <code className="min-w-0 flex-1 break-all rounded border border-amber-200 bg-white px-2 py-1.5 font-mono text-[12px] text-zinc-900">
+                <code className="min-w-0 flex-1 break-all rounded-lg border border-amber-200 bg-white px-2 py-1.5 font-mono text-[12px] text-zinc-900">
                   {revealedKey}
                 </code>
                 <CopyButton text={revealedKey} />
@@ -170,7 +237,7 @@ with trace.run(task="...", adapter=agent, adapter_name="${project}"):
                     setRegenerating(false);
                   }
                 }}
-                className="ml-auto rounded border border-zinc-300 bg-white px-2 py-0.5 text-[11.5px] font-medium hover:bg-zinc-50 disabled:opacity-50"
+                className="ml-auto rounded-md border border-zinc-200 bg-white px-2 py-0.5 text-[11.5px] font-medium hover:bg-zinc-50 disabled:opacity-50"
               >
                 {regenerating ? "Creating…" : "Regenerate key"}
               </button>
@@ -232,6 +299,8 @@ with trace.run(task="...", adapter=agent, adapter_name="${project}"):
           </p>
           <CodeBlock code={`python examples/remote_agent.py --project ${project} --step-delay 1.5\nagentrace worker --adapter-module agentrace.demo    # optional: lets you fork its runs`} />
         </Step>
+
+        <DeleteAgent detail={detail} />
       </div>
     </div>
   );

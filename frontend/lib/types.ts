@@ -282,6 +282,12 @@ export interface CreatedAgent {
   api_key: string;
 }
 
+export interface DeletedAgent {
+  agent_id: string;
+  project_id: string;
+  run_ids: string[];
+}
+
 export interface SetupInfo {
   project_id: string;
   /** where remote agents send runs; null if this server was started without the ingest API */
