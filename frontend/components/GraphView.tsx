@@ -135,6 +135,7 @@ interface Props {
   live?: boolean; // run in progress: follow the graph as it grows
   highlight: Highlight | null;
   onSelect: (id: string) => void;
+  origin?: React.ReactNode; // a fork: where it came from (ForkOrigin), pinned top left
 }
 
 // --- layout ---------------------------------------------------------------------------------
@@ -294,7 +295,7 @@ function Popover({
   );
 }
 
-function GraphInner({ graph, selectedId, inspectorOpen = false, aspect = 1.6, live = false, highlight, onSelect }: Props) {
+function GraphInner({ graph, selectedId, inspectorOpen = false, aspect = 1.6, live = false, highlight, onSelect, origin }: Props) {
   const [showModel, setShowModel] = useState(true);
   // Loop-convention edges (model -> tool -> next model) are inferred, not observed, and wrap
   // across rows; the stacking already shows which model call led to which tool, so they are opt-in.
@@ -450,15 +451,18 @@ function GraphInner({ graph, selectedId, inspectorOpen = false, aspect = 1.6, li
       >
         <Background gap={18} size={1} color="#e4e4e7" />
         <Controls showInteractive={false} position="bottom-left" />
-        {live && !following && (
-          <Panel position="top-left">
-            <button
-              type="button"
-              onClick={() => setFollowing(true)}
-              className="rounded-md border border-amber-300 bg-white/95 px-2 py-1 text-[11.5px] text-amber-700 shadow-sm hover:bg-amber-50"
-            >
-              ⤢ Follow live
-            </button>
+        {(origin || (live && !following)) && (
+          <Panel position="top-left" className="flex flex-col items-start gap-1.5">
+            {origin}
+            {live && !following && (
+              <button
+                type="button"
+                onClick={() => setFollowing(true)}
+                className="rounded-md border border-amber-300 bg-white/95 px-2 py-1 text-[11.5px] text-amber-700 shadow-sm hover:bg-amber-50"
+              >
+                ⤢ Follow live
+              </button>
+            )}
           </Panel>
         )}
         <Popover label="View" position="top-right">

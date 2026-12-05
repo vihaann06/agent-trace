@@ -13,6 +13,7 @@ import type {
   RunSummary,
   TraceEvent,
 } from "@/lib/types";
+import ForkOrigin from "./ForkOrigin";
 import ForkPanel from "./ForkPanel";
 import GraphView, { type Highlight } from "./GraphView";
 import Inspector from "./Inspector";
@@ -447,6 +448,11 @@ export default function Dashboard({
               live={live}
               highlight={highlight}
               onSelect={setSelected}
+              origin={
+                current.summary.run.parent_run_id ? (
+                  <ForkOrigin run={current.summary.run} onNavigate={navigate} onOpenRun={selectRun} />
+                ) : undefined
+              }
             />
           )}
           {!runId && itemsLoaded && !error && (

@@ -12,6 +12,7 @@ import type {
   RunSummary,
   TraceEvent,
 } from "@/lib/types";
+import { forkPointLabel, useForkPoint } from "./ForkOrigin";
 import { CompareSection, DeleteRun, DiagnosisSection, type SuggestFork } from "./RunInsights";
 import { Json, Mono, Section, StatusBadge, TypePill, durationMs, formatBytes, preview, shortId } from "./ui";
 
@@ -422,6 +423,7 @@ function RunOverview({
   onRunDeleted?: () => void;
 }) {
   const run = summary.run;
+  const forkPoint = useForkPoint(run);
   const failed = run.status === "failed" || summary.validations.some((v) => v.status === "failed");
   return (
     <>
@@ -430,6 +432,15 @@ function RunOverview({
           <BackButton onBack={onBack} />
           <span className="text-[15px] font-semibold">Run overview</span>
         </div>
+        {run.parent_run_id && (
+          <div className="mt-1 text-[12px] text-indigo-800">
+            Fork of <span className="font-mono text-[11.5px]">{shortId(run.parent_run_id)}</span>, resumed from{" "}
+            {forkPointLabel(forkPoint)}
+          </div>
+        )}
+        {run.parent_run_id && (
+          <div className="mt-2 text-[10.5px] font-semibold uppercase tracking-wider text-zinc-500">Original prompt</div>
+        )}
         <div className="mt-1 text-[12.5px] leading-snug text-zinc-700">{run.task}</div>
         {run.instruction && (
           <div className="mt-2 rounded border border-indigo-200 bg-indigo-50 p-2 text-[12px] text-indigo-900">
