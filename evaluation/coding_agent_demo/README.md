@@ -76,7 +76,7 @@ coding_agent/
   tasks.py       task loading, fresh workspaces, repository + hidden acceptance checks
   __main__.py    CLI: tasks | run | worker
 tasks/<name>/    task.md (prompt), repo/ (starting code), acceptance/ (hidden tests)
-tests/           offline tests with a scripted fake model (python -m pytest)
+tests/           offline tests with a scripted fake model (python -m pytest tests)
 ```
 
 ## Notes

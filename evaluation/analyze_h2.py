@@ -1,6 +1,6 @@
 """H2 pilot analysis: recovering failed runs by informed restart vs AgenTrace fork.
 
-    python evaluation/analyze_h2.py [--results ~/coding-agent-demo/eval/h2/results.jsonl]
+    python evaluation/analyze_h2.py [--results evaluation/coding_agent_demo/eval/h2/results.jsonl]
 
 Reads the rows written by `python -m coding_agent.recover` (one per case, arm and trial) and
 writes evaluation/results/h2-pilot/{results.jsonl,report.md}. Costs are estimated from each
@@ -67,7 +67,7 @@ def pairs_of(rows: list[dict], key: str) -> list[tuple[float, float]]:
 
 def main() -> int:
     p = argparse.ArgumentParser()
-    p.add_argument("--results", type=Path, default=Path.home() / "coding-agent-demo" / "eval" / "h2" / "results.jsonl")
+    p.add_argument("--results", type=Path, default=REPO / "evaluation" / "coding_agent_demo" / "eval" / "h2" / "results.jsonl")
     args = p.parse_args()
     every = list(map(json.loads, args.results.read_text().splitlines()))
     rows = [r for r in every if not r.get("error")]

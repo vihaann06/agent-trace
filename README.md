@@ -20,6 +20,10 @@ advantage. See [`evaluation/results/h1-sota/report.md`](evaluation/results/h1-so
 its pre-registered [protocol](evaluation/protocol-sota.md), and [`evaluation/README.md`](evaluation/README.md)
 (including the H2 recovery pilot).
 
+**Reproducing the results:** [`evaluation/REPRODUCE.md`](evaluation/REPRODUCE.md). The agent, its
+tasks, the 83 recorded runs, the harnesses and every raw result are in `evaluation/`. The reports
+rebuild exactly with no API key; rerunning the diagnoses on the same runs costs about $37.
+
 ## Status: MVP 0
 
 | Capability | Where |
@@ -226,7 +230,7 @@ frontend/              Next.js dashboard
 examples/demo_agent.py headless end-to-end demo
 examples/remote_agent.py the agent owner's side of a remote run
 tests/                 pytest suite (unit, API, end-to-end)
-evaluation/            evaluation plan (MVP 2+)
+evaluation/            H1/H2 evaluation: agent under test, recorded runs, harnesses, results (separate from the app)
 docs/                  architecture, roadmap, progress log
 ```
 
@@ -237,7 +241,7 @@ docs/                  architecture, roadmap, progress log
 - [`docs/progress.md`](docs/progress.md): commit-by-commit progress, decisions, limitations
 - [`docs/remote-agents.md`](docs/remote-agents.md): API keys, Tailscale setup, security model, protocol
 - [`docs/accounts.md`](docs/accounts.md): sign-in with Supabase Auth, per-user data in Supabase Postgres, schema, setup, importing local data
-- [`evaluation/README.md`](evaluation/README.md): the H1 and H2 experiments, how to reproduce them, results
+- [`evaluation/README.md`](evaluation/README.md): the H1 and H2 experiments and results; [`evaluation/REPRODUCE.md`](evaluation/REPRODUCE.md): how to reproduce them
 
 ## Known limitations (MVP 0)
 

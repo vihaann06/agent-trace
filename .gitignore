@@ -10,6 +10,8 @@ build/
 
 # AgenTrace runtime data (traces, databases, blobs, checkpoints, workspaces)
 .agentrace/
+# the evaluation's recorded runs, if extracted in place (the archive is what is committed)
+evaluation/data/agentrace-home/
 *.db
 *.db-wal
 *.db-shm

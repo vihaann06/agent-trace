@@ -1,8 +1,8 @@
 """H1 evaluation: can the Claude debugger find a failed run's root cause, from a raw trace vs with AgenTrace?
 
-    python evaluation/run_diagnosis.py --cases ~/coding-agent-demo/eval/cases.jsonl
+    python evaluation/run_diagnosis.py --cases evaluation/coding_agent_demo/eval/cases.jsonl --home <runs>
 
-For every case (a failed run with a known root cause, see coding-agent-demo/coding_agent/collect.py)
+For every case (a failed run with a known root cause, see evaluation/coding_agent_demo/coding_agent/collect.py)
 and every condition, runs LLMDebugger once, read-only, and scores its root_cause_event_id against
 the case's accepted events:
 
@@ -11,6 +11,9 @@ the case's accepted events:
 
 Writes results.jsonl (one row per diagnosis), summary.md and config.json to --out. Cost is what
 OpenRouter reports per request when running through OpenRouter (no ANTHROPIC_API_KEY set).
+
+The recorded runs are in evaluation/data/eval-runs.tar.gz (see evaluation/REPRODUCE.md); pass the
+extracted directory as --home. --dry-run checks the cases against it without calling a model.
 """
 
 from __future__ import annotations
@@ -153,6 +156,24 @@ def summarize(rows: list[dict], conditions: list[str], config: dict) -> str:
     return "\n".join(out)
 
 
+def dry_run(store: Store, cases: list[dict], conditions: list[str], trials: int) -> int:
+    problems = []
+    for case in cases:
+        run = store.db.get_run(case["run_id"])
+        if run is None:
+            problems.append(f"{case['case_id']}: run {case['run_id']} is not in {store.home}")
+            continue
+        for event_id in case["accepted_event_ids"]:
+            event = store.db.get_event(event_id)
+            if event is None or event.run_id != run.run_id:
+                problems.append(f"{case['case_id']}: accepted event {event_id} is not in run {run.run_id}")
+    for line in problems:
+        print("  " + line)
+    print(f"{len(cases)} cases, {len(cases) - len({p.split(':')[0] for p in problems})} complete in {store.home}; "
+          f"would run {len(cases) * len(conditions) * trials} diagnoses ({conditions} x {trials} trial(s))")
+    return 1 if problems else 0
+
+
 def main() -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--cases", type=Path, required=True)
@@ -166,11 +187,16 @@ def main() -> int:
                    help="stopping rule: skip the remaining diagnoses once the OpenRouter balance is below this")
     p.add_argument("--resume", action="store_true",
                    help="keep the successful diagnoses already in --out/results.jsonl and run only the rest")
+    p.add_argument("--dry-run", action="store_true",
+                   help="check that every case's run and ground-truth events are in --home, list the diagnoses "
+                        "that would run, and stop (no model calls, nothing written)")
     args = p.parse_args()
     load_env(REPO / ".env")
 
     cases = [json.loads(line) for line in args.cases.read_text().splitlines() if line.strip()]
     conditions = [c.strip() for c in args.conditions.split(",")]
+    if args.dry_run:
+        return dry_run(Store.open(args.home), cases, conditions, args.trials)
     out = args.out or REPO / "evaluation" / "results" / time.strftime("%Y%m%d-%H%M%S")
     out.mkdir(parents=True, exist_ok=True)
     shutil.copy(args.cases, out / "cases.jsonl")
