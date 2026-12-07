@@ -45,7 +45,7 @@ export const EDGE_STYLE: Record<EdgeType, { color: string; dash?: string; width:
 // is always shown: it was delivered explicitly.
 const CONTEXT: EdgeType[] = ["INVOKED", "TOOL_RESULT", "SPAWNED", "RETURNED"];
 
-type EventData = { event: TraceEvent; selected: boolean; dim: boolean; root: boolean };
+type EventData = { event: TraceEvent; selected: boolean; dim: boolean; root: boolean; rootCause: boolean };
 type ArtifactData = { artifact: ArtifactVersion; selected: boolean; dim: boolean; root: boolean };
 
 function ringClass(selected: boolean, root: boolean) {
@@ -71,7 +71,7 @@ const EventNode = memo(function EventNode({ data }: NodeProps<RFNode<EventData>>
   return (
     <div
       style={{ width: NODE_W }}
-      className={`node-in cursor-grab rounded-lg border px-2.5 py-1.5 shadow-[0_1px_2px_rgb(0_0_0/0.04)] transition-[opacity,box-shadow] hover:shadow-[0_2px_8px_rgb(0_0_0/0.07)] active:cursor-grabbing ${border} ${ringClass(data.selected, data.root)} ${data.dim ? "opacity-20" : ""}`}
+      className={`node-in relative cursor-grab rounded-lg border px-2.5 py-1.5 shadow-[0_1px_2px_rgb(0_0_0/0.04)] transition-[opacity,box-shadow] hover:shadow-[0_2px_8px_rgb(0_0_0/0.07)] active:cursor-grabbing ${border} ${ringClass(data.selected, data.root)} ${data.dim ? "opacity-20" : ""}`}
     >
       <Handle type="target" position={Position.Left} id="l" className={handle} />
       <Handle type="source" position={Position.Right} id="r" className={handle} />
@@ -88,6 +88,11 @@ const EventNode = memo(function EventNode({ data }: NodeProps<RFNode<EventData>>
       <div className={`mt-0.5 truncate text-[12.5px] font-medium ${failed ? "text-red-700" : "text-zinc-800"}`}>
         {e.event_type === "user_message" ? String((e.inputs as { text?: string } | null)?.text ?? "message") : e.name}
       </div>
+      {data.rootCause && (
+        <span className="pointer-events-none absolute -top-2.5 right-2 rounded-full bg-red-600 px-1.5 py-px text-[9.5px] font-semibold uppercase tracking-wide text-white shadow-sm">
+          Root cause
+        </span>
+      )}
     </div>
   );
 });
@@ -138,6 +143,8 @@ interface Props {
   onSelect: (id: string) => void;
   origin?: React.ReactNode; // a fork: where it came from (ForkOrigin), pinned top left
   onPaneClick?: () => void; // a click on empty canvas: clear the selection and any highlighted slice
+  toolbar?: React.ReactNode; // actions beside "View" (the Debug button)
+  rootCauseId?: string | null; // the diagnosed root-cause step, tagged on the graph
 }
 
 // --- layout ---------------------------------------------------------------------------------
@@ -272,10 +279,12 @@ function Popover({
   label,
   children,
   position,
+  before,
 }: {
   label: string;
   children: React.ReactNode;
   position: "top-right" | "bottom-right";
+  before?: React.ReactNode; // shown to the left of the toggle (e.g. the Debug button)
 }) {
   const [open, setOpen] = useState(false);
   return (
@@ -283,6 +292,8 @@ function Popover({
       {position === "bottom-right" && open && (
         <div className="rounded-lg border border-zinc-200 bg-white px-3 py-2.5 text-[12px] text-zinc-700 shadow-[0_4px_16px_rgb(0_0_0/0.06)]">{children}</div>
       )}
+      <div className="flex items-center gap-2">
+      {before}
       <button
         type="button"
         onClick={() => setOpen((o) => !o)}
@@ -290,6 +301,7 @@ function Popover({
       >
         {label}
       </button>
+      </div>
       {position === "top-right" && open && (
         <div className="rounded-lg border border-zinc-200 bg-white px-3 py-2.5 text-[12px] text-zinc-700 shadow-[0_4px_16px_rgb(0_0_0/0.06)]">{children}</div>
       )}
@@ -297,7 +309,7 @@ function Popover({
   );
 }
 
-function GraphInner({ graph, selectedId, inspectorOpen = false, aspect = 1.6, live = false, highlight, onSelect, origin, onPaneClick }: Props) {
+function GraphInner({ graph, selectedId, inspectorOpen = false, aspect = 1.6, live = false, highlight, onSelect, origin, onPaneClick, toolbar, rootCauseId = null }: Props) {
   const [showModel, setShowModel] = useState(true);
   // Loop-convention edges (model -> tool -> next model) are inferred, not observed, and wrap
   // across rows; the stacking already shows which model call led to which tool, so they are opt-in.
@@ -348,10 +360,10 @@ function GraphInner({ graph, selectedId, inspectorOpen = false, aspect = 1.6, li
         const selected = n.node_id === selectedId;
         const base = { id: n.node_id, position: positions.get(n.node_id)!, measured: measured.current[n.node_id] };
         return n.node_type === "event"
-          ? { ...base, type: "event", data: { event: n.event!, selected, dim, root } }
+          ? { ...base, type: "event", data: { event: n.event!, selected, dim, root, rootCause: n.node_id === rootCauseId } }
           : { ...base, type: "artifact", data: { artifact: n.artifact!, selected, dim, root } };
       });
-  }, [graph, positions, highlight, selectedId]);
+  }, [graph, positions, highlight, selectedId, rootCauseId]);
 
   const edges: RFEdge[] = useMemo(() => {
     return graph.edges
@@ -470,7 +482,7 @@ function GraphInner({ graph, selectedId, inspectorOpen = false, aspect = 1.6, li
             )}
           </Panel>
         )}
-        <Popover label="View" position="top-right">
+        <Popover label="View" position="top-right" before={toolbar}>
           <label className="flex items-center gap-1.5">
             <input type="checkbox" checked={showModel} onChange={(e) => setShowModel(e.target.checked)} /> model calls
           </label>

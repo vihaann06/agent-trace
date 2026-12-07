@@ -13,6 +13,7 @@ import type {
   RunSummary,
   TraceEvent,
 } from "@/lib/types";
+import DebugButton, { useRunDiagnosis } from "./DebugButton";
 import ForkOrigin from "./ForkOrigin";
 import ForkPanel from "./ForkPanel";
 import GraphView, { type Highlight } from "./GraphView";
@@ -252,6 +253,17 @@ export default function Dashboard({
     setOverviewOpen(true);
   }, []);
 
+  // "Debug" on the graph: the debugger agent's root-cause analysis for this run
+  const diagnosis = useRunDiagnosis(runId);
+  const runFailed =
+    !!current && (current.summary.run.status === "failed" || current.summary.validations.some((v) => v.status === "failed"));
+  const debug = useCallback(async () => {
+    const job = diagnosis.job;
+    if (!job || job.status === "failed") await diagnosis.start();
+    showOverview();
+    window.setTimeout(() => document.getElementById("diagnosis")?.scrollIntoView({ behavior: "smooth", block: "start" }), 250);
+  }, [diagnosis, showOverview]);
+
   const toggleRunInfo = useCallback(() => {
     if (overviewOpen && !selected) backToTimeline();
     else showOverview();
@@ -450,6 +462,12 @@ export default function Dashboard({
               highlight={highlight}
               onSelect={setSelected}
               onPaneClick={backToTimeline}
+              toolbar={
+                current.summary.run.status !== "running" ? (
+                  <DebugButton job={diagnosis.job} failed={runFailed} onDebug={debug} />
+                ) : undefined
+              }
+              rootCauseId={diagnosis.job?.status === "done" ? diagnosis.job.root_cause_event_id : null}
               origin={
                 current.summary.run.parent_run_id ? (
                   <ForkOrigin run={current.summary.run} onNavigate={navigate} onOpenRun={selectRun} />
@@ -553,6 +571,7 @@ export default function Dashboard({
                   setData(null);
                   loadItems();
                 }}
+                onDiagnosis={diagnosis.setJob}
                 onSuggestFork={(checkpoint, instruction) => {
                   setForkSuggestion({ checkpointId: checkpoint.checkpoint_id, instruction });
                   setSelected(checkpoint.boundary_event_id);

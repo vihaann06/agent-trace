@@ -44,14 +44,22 @@ export function DiagnosisSection({
   checkpoints,
   onNavigate,
   onSuggestFork,
+  onJob,
 }: {
   runId: string;
   events: TraceEvent[];
   checkpoints: CheckpointSummary[];
   onNavigate: Navigate;
   onSuggestFork?: SuggestFork;
+  onJob?: (job: DiagnosisJob | null) => void; // the dashboard follows it (the graph's root-cause tag)
 }) {
-  const [job, setJob] = useState<DiagnosisJob | null>(null);
+  const [job, setJobState] = useState<DiagnosisJob | null>(null);
+  const onJobRef = useRef(onJob);
+  onJobRef.current = onJob;
+  const setJob = (j: DiagnosisJob | null) => {
+    setJobState(j);
+    onJobRef.current?.(j);
+  };
   const [error, setError] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -98,6 +106,7 @@ export function DiagnosisSection({
     : undefined;
 
   return (
+    <div id="diagnosis" className="scroll-mt-2">
     <Section title="Diagnosis">
       {!loaded && !error && <span className="text-zinc-400">loading…</span>}
       {loaded && !job && (
@@ -179,6 +188,7 @@ export function DiagnosisSection({
       )}
       {error && <div className="mt-1 text-[12px] text-red-700">{error}</div>}
     </Section>
+    </div>
   );
 }
 

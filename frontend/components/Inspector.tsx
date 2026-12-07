@@ -6,6 +6,7 @@ import type {
   ArtifactContent,
   ArtifactVersion,
   CheckpointSummary,
+  DiagnosisJob,
   EventDetail,
   EventDiff,
   FileHistory,
@@ -415,6 +416,7 @@ function RunOverview({
   onBack,
   onSuggestFork,
   onRunDeleted,
+  onDiagnosis,
 }: {
   summary: RunSummary;
   checkpoints: CheckpointSummary[];
@@ -423,6 +425,7 @@ function RunOverview({
   onBack: () => void;
   onSuggestFork?: SuggestFork;
   onRunDeleted?: () => void;
+  onDiagnosis?: (job: DiagnosisJob | null) => void;
 }) {
   const run = summary.run;
   const forkPoint = useForkPoint(run);
@@ -478,6 +481,7 @@ function RunOverview({
           checkpoints={checkpoints}
           onNavigate={onNavigate}
           onSuggestFork={onSuggestFork}
+          onJob={onDiagnosis}
         />
       )}
       <Section
@@ -549,6 +553,7 @@ export default function Inspector({
   forkPanel,
   onSuggestFork,
   onRunDeleted,
+  onDiagnosis,
 }: {
   runId: string;
   summary: RunSummary | null;
@@ -562,6 +567,7 @@ export default function Inspector({
   forkPanel?: (checkpoint: CheckpointSummary) => React.ReactNode;
   onSuggestFork?: SuggestFork;
   onRunDeleted?: () => void;
+  onDiagnosis?: (job: DiagnosisJob | null) => void;
 }) {
   const [eventDetail, setEventDetail] = useState<EventDetail | null>(null);
   const [artifact, setArtifact] = useState<ArtifactVersion | null>(null);
@@ -612,6 +618,7 @@ export default function Inspector({
           onBack={onBack}
           onSuggestFork={onSuggestFork}
           onRunDeleted={onRunDeleted}
+          onDiagnosis={onDiagnosis}
         />
       )}
       {nodeId && eventDetail && eventDetail.event.event_id === nodeId && (
