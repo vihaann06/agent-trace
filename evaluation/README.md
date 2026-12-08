@@ -23,6 +23,7 @@ recorded runs, the harnesses, the raw results and the reports. To rerun any of i
 | `export_runs.py` | Builds `data/` from an AgenTrace data directory, and checks the debugger sees identical inputs in both |
 | [`protocol-sota.md`](protocol-sota.md) | Pre-registered protocol for the comparison with the strongest existing approach |
 | `results/` | Raw results, judgments and reports (`h1-sota/report.md` is the headline) |
+| `plot_results.py`, [`figures/`](figures/results_summary.md) | Figures for H1 and H2 (PNG and SVG) and `results_summary.md` with every number behind them, from the recorded results |
 
 ## Conditions (what the debugger is given)
 
