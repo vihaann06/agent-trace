@@ -36,6 +36,7 @@ repositories, whose tests only run inside an agent's workspace.
 python evaluation/analyze.py         # -> results/h1-final/report.md   (3 conditions, 38 runs)
 python evaluation/analyze_sota.py    # -> results/h1-sota/report.md    (4 conditions; the headline numbers)
 python evaluation/analyze_h2.py      # -> results/h2-pilot/report.md   (restart vs fork)
+python evaluation/plot_results.py    # -> figures/*.png, *.svg, figures/results_summary.md
 git status --short evaluation/results   # nothing: every report is rebuilt byte for byte
 ```
 

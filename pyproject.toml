@@ -20,8 +20,8 @@ postgres = ["psycopg[binary]>=3.2"]
 llm = ["anthropic>=0.40"]
 # tests/qwen_harness: OpenAI-compatible client, plus mlx-lm to serve Qwen locally on Apple Silicon
 harness = ["openai>=1.40", "mlx-lm>=0.32; sys_platform == 'darwin' and platform_machine == 'arm64'"]
-# evaluation/: the span_diffs baseline's jq tool
-eval = ["jq>=1.6", "openai>=1.40"]
+# evaluation/: the span_diffs baseline's jq tool; matplotlib for evaluation/plot_results.py
+eval = ["jq>=1.6", "openai>=1.40", "matplotlib>=3.8"]
 dev = ["pytest>=8", "httpx>=0.27", "fastapi>=0.110", "uvicorn[standard]>=0.29", "pyjwt[crypto]>=2.9",
        "psycopg[binary]>=3.2"]
 
